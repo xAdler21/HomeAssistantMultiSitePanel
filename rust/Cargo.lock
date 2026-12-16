@@ -91,6 +91,16 @@ name = "msp_automaton"
 version = "1.0.0"
 dependencies = [
  "jiff",
+ "msp_common",
+ "msp_time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "msp_common"
+version = "1.0.0"
+dependencies = [
  "serde",
  "serde_json",
 ]
@@ -99,6 +109,7 @@ dependencies = [
 name = "msp_energy"
 version = "1.0.0"
 dependencies = [
+ "msp_common",
  "serde",
  "serde_json",
 ]
@@ -118,6 +129,27 @@ dependencies = [
 name = "msp_sites"
 version = "1.0.0"
 dependencies = [
+ "msp_common",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "msp_strategy"
+version = "1.0.0"
+dependencies = [
+ "msp_common",
+ "msp_sites",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "msp_time"
+version = "1.0.0"
+dependencies = [
+ "jiff",
+ "msp_common",
  "serde",
  "serde_json",
 ]

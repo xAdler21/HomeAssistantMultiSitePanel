@@ -27,7 +27,7 @@ der Vertrag zwischen Rust-Kern, Integration (Python) und Frontend (TypeScript). 
   `path` im Stil `sites[0].floors[2]`. `message` ist Deutsch (Oberfläche), `code` englisch und stabil.
 - Zeit: immer Millisekunden seit 1970 UTC (`i64`, JSON-Zahl). Ortszeit nur über die IANA-Zeitzone
   (`jiff` mit eingebauter Zeitzonen-Datenbank), nie über feste Versätze.
-- Normalisieren heißt: Standardwerte ergänzen, unbekannte Schlüssel **behalten** (unter `extra`), Typen
+- Normalisieren heißt: Standardwerte ergänzen, unbekannte Schlüssel **an ihrer Stelle behalten** (serde `flatten` in ein `extra`-Feld), Typen
   prüfen. `normalize(normalize(x)) == normalize(x)`.
 - Jede Funktion ist deterministisch (gleiche Eingabe → gleiche Ausgabe). Kein Zufall, keine Uhr im Kern:
   „jetzt“ kommt immer als Parameter.
@@ -62,13 +62,13 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
     "important_label": "favorit",  // null = keine Sektion „Wichtig“
     "users": [],                   // leer = alle, sonst user_ids
     "energy_node": null,
-    "extra": {}
+    
   }],
   "general": {
     "weather": null, "outdoor_temperature": null,
     "hide_label": "ausblenden", "favorite_label": "favorit",
     "domains": ["light","switch","cover","climate","fan","lock","valve","media_player","scene","script","button","input_boolean"],
-    "extra": {}
+    
   }
 }
 
@@ -110,9 +110,9 @@ Bereich). Sortierung nach Domain-Reihenfolge, dann Name. Views: `start`, je Stan
 // EnergyConfig (Store multisite_panel.energy, Version 1) – Plan 7.1
 { "nodes": [{"id", "medium", "kind", "name", "site", "floor", "measurement", "note",
              "sensors": {"power", "power_invert", "energy_in", "energy_out", "soc"},
-             "position": null|{"x","y"}, "review": false, "extra": {}}],
+             "position": null|{"x","y"}, "review": false}],
   "edges": [{"from": "netz", "to": "zaehler2"}],
-  "heating_systems": [{"id", "name", "node", "template": "ems_esp"|"generic", "mapping": {}, "circuits": [{"name", "mapping"}], "extra": {}}] }
+  "heating_systems": [{"id", "name", "node", "template": "ems_esp"|"generic", "mapping": {}, "circuits": [{"name", "mapping"}]}] }
 
 // Flow
 { "nodes": {id: {"power": W|null, "measured": bool, "status": "ok"|"planned"|"none"|"estimated"|"partial"|"unavailable"}},
@@ -147,7 +147,7 @@ Woher die Summen kommen, entscheidet das Backend (Recorder-Statistik Typ `change
 { "id", "name", "site", "category": "light"|"heating"|"security"|"other", "enabled": true,
   "nodes": [{"id", "type", "position": [x, y], "config": {}}],
   "edges": [{"id", "source", "source_port": "out", "target", "target_port": "in"}],
-  "notes": [], "extra": {} }
+  "notes": [] }
 
 // Action (Rückgabe der Engine, das Backend führt sie aus)
 { "circuit", "node", "value": bool, "service": "homeassistant.turn_on",

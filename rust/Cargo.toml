@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["automaton", "energy", "sites", "py", "wasm"]
+members = ["common", "time", "automaton", "energy", "sites", "strategy", "py", "wasm"]
 
 [workspace.package]
 version = "1.0.0"
@@ -12,7 +12,10 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jiff = { version = "1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
+msp_common = { path = "common" }
+msp_time = { path = "time" }
 msp_automaton = { path = "automaton" }
+msp_strategy = { path = "strategy" }
 msp_energy = { path = "energy" }
 msp_sites = { path = "sites" }
 

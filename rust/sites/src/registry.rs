@@ -1,0 +1,95 @@
+//! Auszug aus den HA-Registern (hass.entities/devices/areas/floors/labels bzw. Register im Backend).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Registry {
+    #[serde(default)]
+    pub entities: Vec<EntityEntry>,
+    #[serde(default)]
+    pub devices: Vec<DeviceEntry>,
+    #[serde(default)]
+    pub areas: Vec<AreaEntry>,
+    #[serde(default)]
+    pub floors: Vec<FloorEntry>,
+    #[serde(default)]
+    pub labels: Vec<LabelEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntityEntry {
+    pub entity_id: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub area_id: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub disabled: bool,
+    /// `config` | `diagnostic` | None
+    #[serde(default)]
+    pub entity_category: Option<String>,
+    /// Anzeigename (im Frontend `hass.formatEntityName`), None = aus der ID
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceEntry {
+    pub id: String,
+    #[serde(default)]
+    pub area_id: Option<String>,
+    #[serde(default)]
+    pub via_device_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AreaEntry {
+    pub area_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub floor_id: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorEntry {
+    pub floor_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub level: Option<i32>,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelEntry {
+    pub label_id: String,
+    pub name: String,
+}
+
+impl Registry {
+    /// Bereich einer Entität: eigener Bereich, sonst der des Geräts, sonst über `via_device_id` nach oben.
+    pub fn entity_area<'a>(&'a self, entity: &'a EntityEntry) -> Option<&'a str> {
+        if let Some(area) = entity.area_id.as_deref() {
+            return Some(area);
+        }
+        let mut device_id = entity.device_id.as_deref();
+        for _ in 0..8 {
+            let device = self.devices.iter().find(|d| Some(d.id.as_str()) == device_id)?;
+            if let Some(area) = device.area_id.as_deref() {
+                return Some(area);
+            }
+            device_id = device.via_device_id.as_deref();
+        }
+        None
+    }
+}
