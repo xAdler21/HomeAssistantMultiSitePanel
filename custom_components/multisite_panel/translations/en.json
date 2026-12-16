@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Multi-Site Panel",
-        "description": "Adds “Zuhause” (the app) and “Zuhause bearbeiten” (the editor, admins only) to the sidebar. An existing art_custom/multisite-panel.yaml is imported on first start."
+        "description": "Sets up the Multi-Site Panel: sites, home dashboard, energy and Automaton."
       }
     },
     "abort": {

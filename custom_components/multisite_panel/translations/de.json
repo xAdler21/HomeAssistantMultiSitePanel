@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Multi-Site Panel",
-        "description": "Legt in der Seitenleiste „Zuhause“ (die App) und „Zuhause bearbeiten“ (der Editor, nur für Admins) an. Eine vorhandene Datei art_custom/multisite-panel.yaml wird beim ersten Start übernommen."
+        "description": "Richtet das Multi-Site Panel ein: Standorte, Zuhause-Dashboard, Energie und Automaton."
       }
     },
     "abort": {

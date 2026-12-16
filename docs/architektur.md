@@ -1,0 +1,251 @@
+# Architektur
+
+Ergänzt den Plan ([NEUBAU-PLAN.md](NEUBAU-PLAN.md), Entscheidungen in Abschnitt 14). Dieses Dokument ist
+der Vertrag zwischen Rust-Kern, Integration (Python) und Frontend (TypeScript). Wer eine Schnittstelle
+ändert, ändert sie hier mit.
+
+```
+┌─ Browser ─────────────────────────────┐   ┌─ Home Assistant (Python) ──────────────────┐
+│ Lit: Karten, Strategie, Panels         │   │ custom_components/multisite_panel           │
+│  └─ shared/core.ts → WASM (msp_wasm)   │   │  ├─ Stores, Websocket, Panels, Entitäten    │
+│      Strategie-Regeln, Fluss, Layout,  │◄─►│  ├─ automaton/runtime.py (Ereignisse, Zeit) │
+│      Validator, Probelauf, Katalog     │ ws│  └─ core.py → multisite_core (PyO3)         │
+└────────────────────────────────────────┘   └────────────────────────────────────────────┘
+                 ▲                                            ▲
+                 └──────────── rust/ (eine Logik) ────────────┘
+                  msp_sites · msp_energy · msp_automaton
+```
+
+## 1. Grundregeln für den Rust-Kern
+
+- Drei reine Bibliotheken ohne HA-Bezug: `msp_sites`, `msp_energy`, `msp_automaton`. Sie kennen weder
+  Python noch JS. Alles, was über eine Grenze geht, ist **JSON** (serde). Die Hüllen `rust/py` und
+  `rust/wasm` reichen nur Text durch.
+- Fehler an der Grenze: Python bekommt `ValueError(<json>)`, JS einen `Error` mit `message = <json>`.
+  Das JSON ist immer `{"code": str, "message": str, "issues": [Issue]}`.
+- `Issue = {"level": "error"|"warning", "code": str, "path": str, "message": str, "node": str|null}`.
+  `path` im Stil `sites[0].floors[2]`. `message` ist Deutsch (Oberfläche), `code` englisch und stabil.
+- Zeit: immer Millisekunden seit 1970 UTC (`i64`, JSON-Zahl). Ortszeit nur über die IANA-Zeitzone
+  (`jiff` mit eingebauter Zeitzonen-Datenbank), nie über feste Versätze.
+- Normalisieren heißt: Standardwerte ergänzen, unbekannte Schlüssel **behalten** (unter `extra`), Typen
+  prüfen. `normalize(normalize(x)) == normalize(x)`.
+- Jede Funktion ist deterministisch (gleiche Eingabe → gleiche Ausgabe). Kein Zufall, keine Uhr im Kern:
+  „jetzt“ kommt immer als Parameter.
+
+## 2. Schnittstelle des Rust-Kerns
+
+Gleiche Namen in Python (`multisite_core.<name>`) und WASM (`core.<name>`, camelCase nur für die
+Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (`i64`) und Schalter (`bool`).
+
+### 2.1 Standorte (`msp_sites`)
+
+| Funktion | Eingabe | Ausgabe |
+|---|---|---|
+| `sites_normalize(config)` | `SitesConfig` | `SitesConfig` (normalisiert) oder Fehler mit Issues |
+| `sites_resolve(config, registry)` | `SitesConfig`, `Registry` | `{site_id: {"floors": [floor_id], "areas": [area_id], "extra_areas": [area_id]}}` |
+| `sites_diagnose(config, registry)` | dito | `[Issue]` (leere Standorte, unbekannte Etagen/Bereiche, doppelte Zuordnung) |
+| `strategy_generate(input)` | `StrategyInput` | Lovelace-Dashboard-Konfiguration (JSON) |
+| `migrate_v04(old, registry)` | alte `config` aus `.storage/multisite_panel.config`, `Registry` | `{"sites": SitesConfig, "energy": EnergyConfig, "plans": [..], "issues": [Issue]}` |
+
+```jsonc
+// SitesConfig (Store multisite_panel.sites, Version 1)
+{
+  "sites": [{
+    "id": "firma",                 // [a-z0-9_]+, eindeutig
+    "name": "Firma",
+    "icon": "mdi:domain",          // Standard mdi:home
+    "image": null,                 // Bild-Datei (Upload wie in 0.4) oder null
+    "mode": "floors",              // floors | direct
+    "floors": ["werkstatt"],       // floor_ids, Reihenfolge = Anzeige
+    "areas": ["hof"],              // Bereiche ohne Etage („Außen“), bei direct alle Bereiche
+    "areas_title": "Außen",
+    "important_label": "favorit",  // null = keine Sektion „Wichtig“
+    "users": [],                   // leer = alle, sonst user_ids
+    "energy_node": null,
+    "extra": {}
+  }],
+  "general": {
+    "weather": null, "outdoor_temperature": null,
+    "hide_label": "ausblenden", "favorite_label": "favorit",
+    "domains": ["light","switch","cover","climate","fan","lock","valve","media_player","scene","script","button","input_boolean"],
+    "extra": {}
+  }
+}
+
+// Registry (aus hass.entities/devices/areas/floors/labels bzw. den Registern im Backend)
+{
+  "entities": [{"entity_id": "light.x", "device_id": "d1"|null, "area_id": "a1"|null, "labels": [],
+                "hidden": false, "disabled": false, "entity_category": null|"config"|"diagnostic",
+                "name": "Anzeigename"|null}],
+  "devices":  [{"id": "d1", "area_id": "a1"|null, "via_device_id": null, "name": "…"}],
+  "areas":    [{"area_id": "a1", "name": "Küche", "floor_id": "f1"|null, "labels": [], "icon": null}],
+  "floors":   [{"floor_id": "f1", "name": "EG", "level": 0, "icon": null}],
+  "labels":   [{"label_id": "favorit", "name": "Favorit"}]
+}
+
+// StrategyInput
+{ "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": true},
+  "options": {"navbar": false, "energy": true} }
+```
+
+Regeln der Strategie (Plan 5.2): Domains aus `general.domains`; ausgeschlossen sind versteckte und
+deaktivierte Entitäten, `entity_category` config/diagnostic und das Label `general.hide_label`. Der Bereich
+kommt von der Entität, sonst vom Gerät (bei Child Devices über `via_device_id` bis zum ersten Gerät mit
+Bereich). Sortierung nach Domain-Reihenfolge, dann Name. Views: `start`, je Standort `<site>`, je Etage
+`<site>-<floor>` (Subview), `strom`, `waerme`. `users` → `visible: [{user: id}]`. Ausgabe nur normale Karten
+(`tile`, `heading`, `statistics-graph`, …) und `custom:multisite-*`.
+
+### 2.2 Energie (`msp_energy`)
+
+| Funktion | Eingabe | Ausgabe |
+|---|---|---|
+| `energy_normalize(config)` | `EnergyConfig` | `EnergyConfig` oder Fehler (Zyklen, unbekannte Knoten, falsches Medium an einer Kante) |
+| `energy_flow(config, values, filter)` | `EnergyConfig`, `{node_id: Watt|null}`, `{"medium": str, "site": str|null}` | `Flow` |
+| `energy_layout(config, filter)` | dito | `{"nodes": {node_id: {"x": f64, "y": f64, "layer": u32}}, "width": f64, "height": f64}` |
+| `energy_balance(config, sums, previous, filter)` | `EnergyConfig`, `{node_id: {"in": kWh|null, "out": kWh|null}}` ×2 | `Balance` |
+| `heating_templates()` | – | Vorlagen `ems_esp`, `generic` mit ihren Werten |
+| `ems_suggest(entities)` | `[{"entity_id", "name", "device_name", "unit"}]` | `{"systems": [{"mapping": {key: entity_id}, "circuits": [...], "score": f64}]}` |
+
+```jsonc
+// EnergyConfig (Store multisite_panel.energy, Version 1) – Plan 7.1
+{ "nodes": [{"id", "medium", "kind", "name", "site", "floor", "measurement", "note",
+             "sensors": {"power", "power_invert", "energy_in", "energy_out", "soc"},
+             "position": null|{"x","y"}, "review": false, "extra": {}}],
+  "edges": [{"from": "netz", "to": "zaehler2"}],
+  "heating_systems": [{"id", "name", "node", "template": "ems_esp"|"generic", "mapping": {}, "circuits": [{"name", "mapping"}], "extra": {}}] }
+
+// Flow
+{ "nodes": {id: {"power": W|null, "measured": bool, "status": "ok"|"planned"|"none"|"estimated"|"partial"|"unavailable"}},
+  "edges": [{"from", "to", "power": W|null, "direction": 1|-1|0}],
+  "rest":  [{"parent": id, "power": W}] }   // „nicht erfasst“ = Eltern − Summe gemessener Kinder, nur wenn Eltern gemessen
+
+// Balance
+{ "nodes": {id: {"in": kWh|null, "out": kWh|null, "untracked": kWh|null, "complete": bool,
+                 "previous_in": kWh|null, "change_pct": f64|null}},
+  "total": {"in", "out"} }
+```
+
+Woher die Summen kommen, entscheidet das Backend (Recorder-Statistik Typ `change` über den Zeitraum, siehe
+`energy.py`); der Kern rechnet nur.
+
+### 2.3 Automaton (`msp_automaton`)
+
+| Funktion | Ausgabe |
+|---|---|
+| `automaton_catalog()` | `[BlockDef]`: `type`, `category` (input/logic/memory/output/note), `inputs`/`outputs` (Ports), `fields` (Formular), `label`/`description` (de, en) |
+| `automaton_normalize(circuit)` | `Circuit` normalisiert, Fehler bei kaputter Struktur |
+| `automaton_validate(circuit)` | `[Issue]` (Zyklus, offener Pflicht-Eingang, unbekannter Typ, Ausgang ohne Ziel …) |
+| `automaton_simulate(circuit, scenario, env)` | Zeitleiste: `[{"t": ms, "nodes": {id: bool}, "edges": {id: bool}, "actions": [Action]}]` |
+| `time_window_preview(config, env, from_ms, days)` | `[{"on": ms, "off": ms}]` |
+| `Engine` (Klasse) | siehe unten |
+
+```jsonc
+// Env (Umgebung, kommt von hass.config)
+{ "time_zone": "Europe/Berlin", "latitude": 48.1, "longitude": 11.6, "elevation": 500 }
+
+// Circuit (Store multisite_panel.automaton, Version 1, Liste unter "circuits") – Plan 8.2
+{ "id", "name", "site", "category": "light"|"heating"|"security"|"other", "enabled": true,
+  "nodes": [{"id", "type", "position": [x, y], "config": {}}],
+  "edges": [{"id", "source", "source_port": "out", "target", "target_port": "in"}],
+  "notes": [], "extra": {} }
+
+// Action (Rückgabe der Engine, das Backend führt sie aus)
+{ "circuit", "node", "value": bool, "service": "homeassistant.turn_on",
+  "target": {"entity_id": [], "area_id": [], "floor_id": [], "label_id": []}, "exclude": [entity_id], "data": {} }
+
+// Output (Rückgabe jeder Engine-Methode)
+{ "actions": [Action], "changes": [{"circuit", "node", "value": bool}],   // Ausgangssignale (binary_sensor)
+  "dirty": [circuit_id],                                                    // Live-Werte geändert
+  "errors": [{"circuit", "node", "code", "message"}],
+  "next_wakeup": ms|null }
+
+// Scenario (Probelauf)
+{ "start": ms, "end": ms, "states": {entity_id: {"state", "attributes"}},
+  "forced": [{"t": ms, "node": id, "value": bool|null}],   // null = Zwang aufheben
+  "presses": [{"t": ms, "node": id}] }
+```
+
+Engine (`Engine(env)` in Python, `new Engine(env)` in JS):
+
+| Methode | Zweck |
+|---|---|
+| `load(circuits, snapshot|null, states, now)` | alle Schaltpläne laden; `states` = aktuelle Zustände der benötigten Entitäten (`{entity_id: {"state","attributes"}|null}`) |
+| `upsert(circuit, states, now)` / `remove(id, now)` / `set_enabled(id, bool, now)` | einzelnen Schaltplan ändern |
+| `state_changed(entity_id, state|null, now)` | Zustandswechsel (null = Entität entfernt) |
+| `press(circuit_id, node_id, now)` | virtueller Tastendruck (Dienst `automaton_trigger_button`) |
+| `advance(now)` | fällige Zeitpunkte abarbeiten (Timer, Zeitfenster, Sonne, Impulse) |
+| `entities()` | `[entity_id]`, die das Backend beobachten muss |
+| `snapshot()` | zu speichernder Zustand (Latch, laufende Timer mit Deadline) |
+| `values(circuit_id)` | `{"enabled", "nodes": {id: bool}, "edges": {id: bool}, "errors": [..]}` |
+
+Semantik (verbindlich, Plan 8.4) und die Festlegungen dazu:
+
+1. Ereignisgesteuert: Die Engine rechnet nur bei `load/upsert/state_changed/press/advance`. Sie meldet über
+   `next_wakeup` den nächsten Zeitpunkt, zu dem sich ohne äußeres Ereignis etwas ändert; das Backend plant
+   genau diesen einen Rückruf (`async_track_point_in_utc_time`) und ruft dann `advance(now)`.
+2. Ohne Glitches: Nach einem Ereignis werden alle betroffenen Knoten eines Schaltplans in topologischer
+   Reihenfolge in einem Durchgang neu berechnet, erst danach werden Ausgänge verglichen.
+3. Keine Zyklen (Validator). Gatter ohne Eingang sind aus (alle Modi, wie im Spiel). `xor` = ungerade
+   Anzahl an, `xnor` = gerade Anzahl an (bei ≥ 1 Eingang). `not` ohne Eingang ist aus, sonst `!(oder aller Eingänge)`.
+4. Ausgänge handeln nur bei Signalwechsel. `on_start: none` (Standard): beim Laden wird der berechnete
+   Wert still übernommen; `sync`: einmal die passende Aktion.
+5. `timer`: `delay` verschiebt jeden Wechsel um X (Warteschlange), `on_delay`, `off_delay`, `pulse`
+   (steigende Flanke → X lang an, erneute Flanke verlängert). Laufende Timer stehen mit Deadline im Snapshot.
+6. `latch`: steigende Flanke an `set` → an, an `reset` → aus, an `toggle` → umschalten; `reset` gewinnt
+   bei gleichzeitigen Flanken. Zustand im Snapshot.
+7. `time_window`: an, wenn der letzte Start (an einem erlaubten Wochentag, Wochentag = Tag des Starts) vor
+   jetzt liegt und das dazugehörige Ende noch nicht erreicht ist. Start/Ende: `{"kind":"time","time":"HH:MM"}`
+   oder `{"kind":"sun","event":"sunrise|sunset|dawn|dusk","offset_min":±n}`. Ende ≤ Start ⇒ über Mitternacht.
+   Nicht existierende Ortszeiten (Sommerzeit) werden nach vorn verschoben, doppelte nehmen das erste Vorkommen.
+8. `entity`: `mode` = `on_like` (on/open/home/playing/unlocked/heat/…), `equals` (`value`), `above`/`below`
+   (`threshold`, `hysteresis`, optional `attribute`). `on_unavailable`: `keep` (letzter Wert) | `off`.
+9. `button`: jeder Zustandswechsel der Entität (außer von/zu unavailable/unknown) → Impuls `duration_s`.
+10. Deaktivierter Schaltplan: Werte laufen weiter, `actions` bleibt leer, `changes` wird gemeldet.
+11. Fehler isoliert: ungültiger Schaltplan wird nicht geladen (Fehler in `errors`), die anderen laufen.
+
+## 3. Integration (Python)
+
+```
+custom_components/multisite_panel/
+  __init__.py        Einrichtung: Kern laden, Stores, Websocket, Panels/JS, Automaton starten
+  core.py            lädt multisite_core (installiert oder native/<plattform>/multisite_core.abi3.so)
+  const.py           Konstanten
+  store.py           Stores (sites, energy, automaton, automaton_state, plans) + Import aus 0.4
+  frontend.py        statische Pfade, Extra-JS, Panels
+  websocket.py       alle Befehle (Lesen: alle, Schreiben: require_admin)
+  sites.py           Speichern + Labels standort_<id> abgleichen
+  energy.py          Bilanz aus Recorder-Statistiken
+  automaton.py       Laufzeit: Ereignisse → Engine, Aktionen ausführen, Log, Reparaturen
+  switch.py, binary_sensor.py, logbook.py, diagnostics.py, repairs.py
+  services.yaml, translations/, brand/
+```
+
+- Stores: `multisite_panel.sites`, `.energy`, `.automaton`, `.automaton_state` (Snapshot + gekürztes Log),
+  `.plans` (Lagepläne aus 0.4). Alle mit `version` 1, Migrationen über eine `Store`-Unterklasse.
+- Import aus 0.4: Fehlt der Store `sites` und gibt es `.storage/multisite_panel.config`, ruft die Einrichtung
+  `migrate_v04` auf, speichert das Ergebnis, meldet „bitte prüfen“ als Reparaturen-Hinweis und lässt die alte
+  Datei liegen.
+- Websocket (Präfix `multisite_panel/`): `config/subscribe` → `{"sites", "energy", "plans", "version"}` sofort und
+  nach jedem Speichern; `sites/save`, `energy/save`, `energy/balance`, `energy/ems_suggest`, `automaton/list`,
+  `automaton/get`, `automaton/save`, `automaton/delete`, `automaton/subscribe` (Werte + Log eines Schaltplans),
+  `export`, `import`.
+- Frontend: `/multisite_panel/dist` → `frontend/dist`; `multisite.js?v=<hash>` per `add_extra_js_url`; Panels
+  `multisite` (Element `multisite-setup-panel`) und `automaton` (`multisite-automaton-panel`), beide `require_admin`.
+- Aktionen des Automaton laufen mit einem eigenen `Context`; vorher wird das Ereignis `multisite_panel_automaton`
+  im selben Kontext gefeuert, `logbook.py` beschreibt es („ausgelöst durch Automaton: <Name>“).
+
+## 4. Frontend
+
+```
+frontend/src/
+  multisite.ts            Einstieg auf jeder Seite: registriert Strategie + Karten (WASM erst bei Bedarf)
+  shared/                 core.ts (WASM), ws.ts, i18n.ts, types.ts, format.ts
+  strategy/               ll-strategy-dashboard-multisite
+  cards/                  multisite-site-card, -floor-card, -energy-flow-card, -energy-balance-card, -heating-card, -plan-card
+  panels/setup/           Einrichtung
+  panels/automaton/       Automaton (Lit-Hülle, React-Flow-Insel)
+frontend/dev/             lokale Vorschau mit Mock-hass und erfundenen Demodaten
+```
+
+`multisite.js` muss klein bleiben (wird auf jeder HA-Seite geladen): Karten und Strategie laden den
+WASM-Kern über `loadCore()` erst, wenn sie gebraucht werden.

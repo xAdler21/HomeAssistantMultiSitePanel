@@ -1,5 +1,7 @@
 {
   "name": "Multi-Site Panel",
-  "homeassistant": "2026.9.0",
+  "homeassistant": "2026.11.0",
+  "zip_release": true,
+  "filename": "multisite_panel.zip",
   "render_readme": true
 }

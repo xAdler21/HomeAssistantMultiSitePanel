@@ -1,0 +1,77 @@
+name: Release
+
+# Baut das Paket für den Marketplace: Frontend + Rust-Kern für alle Plattformen, als multisite_panel.zip am Release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  native:
+    name: Rust-Kern ${{ matrix.dir }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2, dir: musllinux_x86_64 }
+          - { target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2, dir: musllinux_aarch64 }
+          - { target: x86_64-unknown-linux-gnu, manylinux: "2_28", dir: manylinux_x86_64 }
+          - { target: aarch64-unknown-linux-gnu, manylinux: "2_28", dir: manylinux_aarch64 }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --strip -m rust/py/Cargo.toml -o wheels -i python3.13
+      - name: Modul aus dem Wheel holen
+        run: |
+          mkdir -p native/${{ matrix.dir }}
+          unzip -j wheels/*.whl 'multisite_core/*.so' -d native/${{ matrix.dir }}
+          mv native/${{ matrix.dir }}/*.so native/${{ matrix.dir }}/multisite_core.abi3.so
+      - uses: actions/upload-artifact@v5
+        with:
+          name: native-${{ matrix.dir }}
+          path: native
+
+  package:
+    name: Paket
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: native-*
+          path: custom_components/multisite_panel/native
+          merge-multiple: true
+      - name: ZIP bauen
+        run: |
+          cd custom_components/multisite_panel
+          find . -name __pycache__ -prune -exec rm -rf {} +
+          zip -r ../../multisite_panel.zip .
+      - name: An das Release hängen
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" multisite_panel.zip --clobber
+      - uses: actions/upload-artifact@v5
+        with:
+          name: multisite_panel
+          path: multisite_panel.zip

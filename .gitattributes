@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+*.png binary
+# Gebaute Dateien: nicht im Diff anzeigen
+custom_components/multisite_panel/frontend/dist/** -diff linguist-generated

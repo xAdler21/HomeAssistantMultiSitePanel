@@ -1,0 +1,5 @@
+pytest-homeassistant==2026.12.2
+home-assistant-frontend==20261125.5
+ruff==0.15.*
+mypy
+maturin>=1.9,<2
