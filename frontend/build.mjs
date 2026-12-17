@@ -11,12 +11,12 @@ const outdir = `${root}custom_components/multisite_panel/frontend/dist`;
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: rust, stdio: ["ignore", "pipe", "inherit"] }).toString();
 
 // 1. Rust → WASM (+ JS-Hülle von wasm-bindgen nach src/wasm/pkg)
-run("cargo", ["build", "-p", "msp_wasm", "--release", "--target", "wasm32-unknown-unknown"]);
+run("cargo", ["build", "-p", "msp_wasm", "--profile", "wasm", "--target", "wasm32-unknown-unknown"]);
 const target = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--no-deps"])).target_directory;
 run("wasm-bindgen", [
-  "--target", "web", "--omit-default-module-path",
+  "--target", "web", "--omit-default-module-path", "--remove-name-section", "--remove-producers-section",
   "--out-dir", fileURLToPath(new URL("src/wasm/pkg", import.meta.url)),
-  `${target}/wasm32-unknown-unknown/release/msp_wasm.wasm`,
+  `${target}/wasm32-unknown-unknown/wasm/msp_wasm.wasm`,
 ]);
 if (process.argv.includes("--wasm-only")) process.exit(0);
 

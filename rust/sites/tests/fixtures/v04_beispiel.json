@@ -1,0 +1,191 @@
+{
+  "wetter": "weather.forecast_home",
+  "aussentemperatur": "sensor.THERME_AUSSENTEMPERATUR",
+  "favoriten_label": "favorit",
+  "standorte": [
+    {
+      "id": "firma",
+      "name": "Lindenstraße 4",
+      "kurz": "Lindenstraße 4",
+      "kuerzel": "Firma",
+      "rolle": "Firma",
+      "icon": "mdi:office-building",
+      "etagen": [
+        "Werkstatt",
+        "Büro",
+        "Neue Halle",
+        "Stadel"
+      ],
+      "bereiche": [
+        "Hof"
+      ],
+      "bereiche_titel": "Außen"
+    },
+    {
+      "id": "haus",
+      "name": "Lindenstraße 4a",
+      "kurz": "Lindenstraße 4a",
+      "kuerzel": "4a",
+      "rolle": "Wohnhaus",
+      "icon": "mdi:home",
+      "etagen": [
+        "1. Stock",
+        "Erdgeschoss",
+        "Keller"
+      ],
+      "bereiche": [
+        "Aussen"
+      ],
+      "bereiche_titel": "Außen"
+    },
+    {
+      "id": "birke",
+      "name": "Birkenweg 7",
+      "kurz": "Birkenweg 7",
+      "kuerzel": "Birkenweg",
+      "rolle": "Gästehaus",
+      "icon": "mdi:home-variant",
+      "etagen": [
+        "Birkenweg"
+      ]
+    },
+    {
+      "id": "feld",
+      "name": "Am Feld 1",
+      "kurz": "Am Feld 1",
+      "kuerzel": "Feld",
+      "rolle": "Wohnhaus & Halle",
+      "icon": "mdi:warehouse",
+      "etagen": [
+        {
+          "id": "Feld Wohnhaus",
+          "name": "Wohnhaus"
+        },
+        {
+          "id": "Feld Halle",
+          "name": "Halle"
+        }
+      ]
+    }
+  ],
+  "versorgung": [
+    {
+      "id": "strom1",
+      "art": "strom",
+      "name": "Strom · Zähler 1",
+      "ort": "Lindenstraße 4",
+      "standorte": [
+        "firma"
+      ],
+      "messung": "voll",
+      "versorgt": [
+        {
+          "name": "Werkstatt",
+          "standort": "firma"
+        },
+        {
+          "name": "Büro",
+          "standort": "firma"
+        },
+        {
+          "name": "Neue Halle",
+          "standort": "firma"
+        },
+        {
+          "name": "Wallbox",
+          "standort": "firma"
+        }
+      ],
+      "geplant": [
+        "Zweite PV-Anlage",
+        "Stromspeicher"
+      ]
+    },
+    {
+      "id": "strom2",
+      "art": "strom",
+      "name": "Strom · Zähler 2",
+      "ort": "Birkenweg 7",
+      "standorte": [
+        "birke",
+        "haus",
+        "feld"
+      ],
+      "messung": "teilweise",
+      "hinweis": "Der Gesamtverbrauch an diesem Zähler wird noch nicht gemessen.",
+      "versorgt": [
+        {
+          "name": "Gästehaus",
+          "standort": "birke"
+        },
+        {
+          "name": "Wohnhaus 4a",
+          "standort": "haus"
+        },
+        {
+          "name": "Am Feld",
+          "standort": "feld"
+        }
+      ]
+    },
+    {
+      "id": "gas1",
+      "art": "gas",
+      "name": "Gas 1",
+      "ort": "Lindenstraße 4a",
+      "standorte": [
+        "haus"
+      ],
+      "messung": "therme",
+      "hinweis": "Die Werte kommen direkt aus der Therme. Der Gasverbrauch ist die Schätzung der Therme, nicht der Gaszähler.",
+      "werte_titel": "Therme"
+    },
+    {
+      "id": "holz",
+      "art": "holz",
+      "name": "Holzheizung",
+      "standorte": [
+        "firma",
+        "birke"
+      ],
+      "entwurf": true,
+      "messung": "offen",
+      "beschreibung": "Büro, Wohnung · im Winter auch Birkenweg 7"
+    },
+    {
+      "id": "oel",
+      "art": "oel",
+      "name": "Ölheizung",
+      "ort": "Birkenweg 7",
+      "standorte": [
+        "birke"
+      ],
+      "messung": "offen"
+    },
+    {
+      "id": "brunnen",
+      "art": "brunnen",
+      "name": "Brunnen",
+      "standorte": [
+        "firma",
+        "haus",
+        "feld"
+      ],
+      "messung": "geplant",
+      "beschreibung": "alle Gebäude außer Birkenweg 7"
+    },
+    {
+      "id": "internet",
+      "art": "internet",
+      "name": "Internet",
+      "ort": "Lindenstraße 4",
+      "standorte": [
+        "firma",
+        "haus",
+        "birke",
+        "feld"
+      ],
+      "beschreibung": "kommt in der Lindenstraße 4 an · versorgt alles"
+    }
+  ]
+}

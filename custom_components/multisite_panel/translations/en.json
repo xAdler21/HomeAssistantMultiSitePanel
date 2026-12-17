@@ -9,5 +9,43 @@
     "abort": {
       "single_instance_allowed": "Multi-Site Panel is already set up."
     }
+  },
+  "issues": {
+    "import_v04": {
+      "title": "Configuration imported from version 0.4",
+      "description": "{sites} sites and the supply setup were imported from the old configuration. {review} energy nodes are marked “please review”: check them in the Multi-Site panel → Energy.\n\nNotes:\n{issues}\n\nThe old file .storage/multisite_panel.config is kept as a backup."
+    },
+    "automaton_error": {
+      "title": "Automaton: error in “{name}”",
+      "description": "The circuit “{name}” reports errors:\n\n{errors}\n\nOpen the circuit in the Automaton panel and check it. This notice disappears when the circuit is saved or deleted."
+    }
+  },
+  "services": {
+    "automaton_reload": {
+      "name": "Reload Automaton",
+      "description": "Reloads all circuits from storage. State (latches, running timers) is kept."
+    },
+    "automaton_trigger_button": {
+      "name": "Press Automaton button",
+      "description": "Triggers a button block like a press.",
+      "fields": {
+        "circuit": {
+          "name": "Circuit",
+          "description": "ID of the circuit."
+        },
+        "node": {
+          "name": "Block",
+          "description": "ID of the button block."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "The Multi-Site Panel is not set up."
+    },
+    "unknown_button": {
+      "message": "Circuit {circuit} has no button {node}."
+    }
   }
 }

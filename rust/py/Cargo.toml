@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = { version = "0.30", features = ["abi3-py313"] }
 msp_automaton.workspace = true
+msp_time.workspace = true
+msp_common.workspace = true
 msp_energy.workspace = true
 msp_sites.workspace = true
 serde_json.workspace = true

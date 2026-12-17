@@ -1,0 +1,154 @@
+# Dashboard-Strategie `custom:multisite`
+
+Ergänzt Plan 5.2/5.3 und den Vertrag in [architektur.md](architektur.md) 2.1. Die Regeln stehen in Rust
+(`rust/strategy`, Crate `msp_strategy`), das Frontend ruft im Browser `strategy_generate(input)` (WASM) auf
+und gibt das Ergebnis unverändert an HA zurück. Geprüft gegen das HA-Frontend 20261028.x (HA 2026.11) und
+20261125.x (HA 2026.12).
+
+## Eingabe
+
+```jsonc
+// StrategyInput (alle Felder optional)
+{ "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": false},
+  "options": {"navbar": false, "energy": true},
+  "energy": EnergyConfig | null,   // Plan 7.1; gelesen werden nur nodes[].medium, nodes[].sensors, heating_systems[].id
+  "language": "de" | "en" }        // Überschriften; "en…" → Englisch, alles andere → Deutsch (Standard)
+```
+
+Die Ausgabe hängt vom Benutzer ab (Admin-Hinweise), das Frontend erzeugt sie darum pro Benutzer.
+
+## Views
+
+Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`, also HA-Standard).
+
+| Pfad | Inhalt |
+|---|---|
+| `start` | Kopf: `markdown` „Hallo {{ user }}“. Sektionen: Wetter (nur mit `general.weather`), Standorte (`multisite-site-card` je Standort), Favoriten (Label `general.favorite_label`), Hinweise |
+| `orte` | alle `multisite-site-card` |
+| `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
+| `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |
+| `strom` | nur wenn `energy` Knoten mit `medium: electricity` hat: Flusskarte, Bilanzkarte, Verläufe |
+| `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe |
+
+`options.energy: false` lässt `strom` und `waerme` weg. Bereiche ohne angezeigte Geräte bekommen keine
+Sektion, ein leerer Standort-View bleibt bestehen.
+
+## Gerätelisten (verbindlich)
+
+- Domains aus `general.domains`, deren Reihenfolge ist die Sortierung, danach der Name (`registry.entities[].name`,
+  sonst der Teil der Entitäts-ID nach dem Punkt) ohne Groß/Klein. Verglichen wird nach Unicode-Codepunkten,
+  Umlaute stehen also hinter z.
+- Ausgeschlossen: `hidden`, `disabled`, `entity_category` `config`/`diagnostic`, Label `general.hide_label` **an
+  der Entität** (ein Label am Bereich oder Gerät blendet nichts aus).
+- Bereich über `Registry::entity_area` (Entität, sonst Gerät, sonst übergeordnetes Gerät über
+  `parent_device_id`; `via_device_id` vererbt nichts). Entitäten ohne Bereich stehen nur in Favoriten und Hinweisen.
+- Tiles ohne `name`: HA zeigt dann den Standardnamen (`hass.formatEntityName`, `DEFAULT_ENTITY_NAME` =
+  übergeordnetes Gerät, Gerät, Entität, ohne Bereich), also die HA-Namensregeln ab 2026.11.
+
+## Sichtfilter
+
+- `sites[].users` nicht leer → `visible: [{"user": id}]` am Standort-View und an seinen Subviews.
+- Zusätzlich (sonst führten Kacheln ins Leere): Standort-Kacheln auf `start`/`orte` und Favoriten aus Bereichen
+  eingeschränkter Standorte bekommen `visibility: [{"condition": "user", "users": [...]}]`, Hinweise eine
+  `user`-Bedingung. Liegt ein Bereich in mehreren Standorten, sieht ihn jeder, der einen davon sieht; ein
+  Bereich ohne Standort ist für alle.
+- Das ist Bequemlichkeit, kein Rechteschutz: jeder Benutzer kann in HA alle Zustände lesen.
+
+## Hinweise (Startseite)
+
+- `entity-filter` mit `show_empty: false` und innerer `entities`-Karte (Titel „Hinweise“), damit die Sektion
+  verschwindet, wenn nichts offen ist. Jede Entität trägt ihre eigene Bedingung:
+  - `lock`: Zustand `unlocked`, `unlocking`, `open`, `opening`, `jammed`
+  - `cover`: `open`, `opening`
+  - `binary_sensor`: `and` aus Attribut `device_class` ∈ `door`, `garage_door`, `opening` und Zustand `on`
+    (das Register kennt keine `device_class`, die Karte prüft sie zur Laufzeit; `entity-filter` stempelt die
+    Entität auch in verschachtelte Bedingungen, geprüft in `validate-condition.ts`).
+- Kandidaten: alle Entitäten dieser drei Domains mit den Ausschlussregeln oben, unabhängig von
+  `general.domains` und vom Bereich. Bei vielen `binary_sensor` wird die Liste lang (nur Konfiguration,
+  gefiltert wird im Browser).
+- Nur für Admins (`user.is_admin`): `repairs`-Karte mit `hide_empty: true`, Antippen öffnet
+  `/config/repairs?historyBack=1`. Automaton-Fehler meldet die Integration als Reparatur-Hinweis; die Karte
+  zeigt allerdings alle Reparaturen von HA, nicht nur unsere.
+
+## Kartenformate
+
+| Karte | Konfiguration | Stand im HA-Frontend |
+|---|---|---|
+| View | `{"type": "sections", "path", "title", "sections", "visible"?, "subview"?, "back_path"?, "header"?}` | `data/lovelace/config/view.ts`; `back_path` relativ, `navigate()` löst ihn wie `pushState` auf |
+| Sektion | `{"type": "grid", "cards": [...]}` | `data/lovelace/config/section.ts` (`title` an der Sektion ist abgekündigt → `heading`) |
+| Überschrift | `{"type": "heading", "heading", "icon"?, "heading_style": "subtitle"?}` | Standardstil `title` |
+| Tile | `{"type": "tile", "entity"}` | 2026.11: `name`, `state_content`; ab 2026.12 zusätzlich `primary`/`secondary` (die alten Felder sind abgekündigt, gehen aber weiter). Wir setzen keines davon. |
+| Wetter | `{"type": "weather-forecast", "entity", "forecast_type": "daily"}` | |
+| Begrüßung | View-`header.card`: `{"type": "markdown", "text_only": true, "content": "## Hallo {{ user }}"}` | wie die HA-Strategie `home` |
+| Hinweise | `{"type": "entity-filter", "entities": [{"entity", "conditions"}], "show_empty": false, "card": {"type": "entities", "title"}}` | `entities` darf nicht leer sein, darum nur mit Kandidaten |
+| Reparaturen | `{"type": "repairs", "hide_empty": true, "tap_action"}` | ab 2026.11 |
+| Verlauf Leistung | `{"type": "statistics-graph", "entities", "stat_types": ["mean"], "chart_type": "line", "period": "5minute", "days_to_show": 1}` | Sensoren `sensors.power` der Knoten |
+| Verlauf Energie | `{"type": "statistics-graph", "entities", "stat_types": ["change"], "chart_type": "bar", "period": "day", "days_to_show": 30}` | Sensoren `energy_in`/`energy_out` |
+| eigene Karten | `custom:multisite-site-card {site, view}`, `custom:multisite-floor-card {site, floor, view}`, `custom:multisite-energy-flow-card {medium}`, `custom:multisite-energy-balance-card {medium}`, `custom:multisite-heating-card {system}` | siehe unten |
+
+**Verlinkung:** Die Strategie kennt den Pfad des Dashboards nicht. Die eigenen Karten bekommen darum den
+View-Pfad als Feld `view` (z. B. `firma`, `firma-eg`) und navigieren **relativ** (`navigate("firma")`). Das
+funktioniert, weil HA beim Öffnen des Dashboards ohne View-Pfad sofort auf `/<dashboard>/<erster View>`
+umleitet (`hui-root.ts`), relative Pfade also immer neben dem aktuellen View aufgelöst werden.
+
+## Entscheidung: automatische Sektionen werden nicht genutzt
+
+HA hat seit 2026.11 (Frontend 20261028.x, unverändert in 20261125.x) Sektions-Strategien:
+`{"strategy": {"type": "entities", "target": {"area_id", "floor_id", "label_id", "exclude": {...}},
+"entity_types": [...], "group_by": "none"|"area"|"floor"|"type", "title", "name"}}`, dazu `device` und
+`common-controls`. Sie erzeugen zur Laufzeit eine `grid`-Sektion mit Tiles. Wir erzeugen die Tile-Listen
+trotzdem selbst, weil:
+
+1. **Sortierung:** `entities` sortiert nur nach Namen. Die verbindliche Reihenfolge „Domain, dann Name“ gibt es
+   nur mit `group_by: type`, und das fügt je Domain eine Unterüberschrift ein.
+2. **Ausblenden:** `exclude: {label_id}` wird wie ein Ziel aufgelöst und nimmt auch Entitäten von Geräten und
+   Bereichen mit dem Label heraus. Unsere Regel gilt nur für das Label an der Entität.
+3. **„Wichtig“** braucht „Label UND Bereich des Standorts“, ein Ziel ist aber immer eine Vereinigung.
+4. **Leere Bereiche:** Die Strategie zeigt dann eine Markdown-Meldung; wir lassen die Sektion weg.
+5. Die Regeln bleiben an einer Stelle (Rust) und sind getestet. Nach „Kontrolle übernehmen“ steht echtes YAML
+   mit Tiles statt Strategie-Verweisen da.
+
+**Tile-Features** (`light-brightness`, `cover-open-close`, `target-temperature`) setzen wir ebenfalls nicht: Die
+Strategie kennt die Fähigkeiten der Geräte nicht (das Register hat keine `supported_features`), und ein
+nicht unterstütztes Feature zeichnet nichts, reserviert aber eine Zeile (`getGridOptions` zählt die Features).
+`features_position: inline` vermeidet das nur mit voller Breite (`min_columns: 12`). Die HA-Strategie `areas`
+prüft dafür die Zustände. Wer Features will, kann sie nach dem Erzeugen im Frontend anhand von `hass.states`
+ergänzen.
+
+## navbar-card
+
+Marketplace-Karte [`joseluis9595/lovelace-navbar-card`](https://github.com/joseluis9595/lovelace-navbar-card),
+geprüft mit v1.8.0 (Doku `docs/content/docs/configuration/routes.md`, Quelltext `src/utils/dom.ts`). Mit
+`options.navbar: true` bekommt **jeder** View (auch Subviews) als letzte Sektion:
+
+```yaml
+type: grid
+cards:
+  - type: custom:navbar-card
+    routes:
+      - { url: start,  label: Start, icon: mdi:home }
+      - { url: orte,   label: Orte,  icon: mdi:map-marker-multiple }
+      - { url: strom,  label: Strom, icon: mdi:flash }   # nur wenn der View existiert
+      - { url: waerme, label: Wärme, icon: mdi:fire }    # nur wenn der View existiert
+```
+
+- Format: `routes` (Pflicht) mit `url`, `icon` oder `image`, `label`, optional `icon_selected`, `badge`,
+  `tap_action`, `popup`, `hidden`; daneben `desktop`, `mobile`, `layout`, `styles`, `template`, `haptic`. Die
+  Karte stellt sich selbst fest an den Rand und polstert den View (`layout.auto_padding`).
+- **Relative Routen gehen:** `matchesCurrentNavigationPath` vergleicht eine URL ohne führenden `/` mit dem Ende
+  des aktuellen Pfads, die Navigation läuft über HAs `navigate()`. Ein `options.dashboard_path` ist darum
+  nicht nötig.
+- Ob die Karte installiert ist, weiß der Rust-Kern nicht. Plan 5.2 („nur wenn installiert“) setzt darum das
+  Frontend um, indem es `options.navbar` nur bei `customElements.get("navbar-card")` auf `true` setzt. Die
+  HA-Tabs bleiben sichtbar; ausblenden lassen sie sich nur per Theme (Doku „Dashboard tweaks“).
+
+## Festlegungen (nicht im Vertrag)
+
+- Zusätzlicher View `orte`; Sektion „Außen“ als **eine** Sektion `areas_title` mit Unterüberschriften je Bereich
+  (Plan 5.2) statt einer Sektion je Bereich.
+- „Wichtig“ nur im Modus `floors` (wie Plan 5.2), Labels gelten nur direkt an der Entität.
+- Views ohne Icon, damit die HA-Tabs die Namen zeigen.
+- Kein View-Pfad-Schutz: Ein Standort mit der ID `start`, `orte`, `strom` oder `waerme` würde mit dem
+  gleichnamigen View kollidieren.
+- `general.outdoor_temperature` und `sites[].energy_node` nutzt die Strategie nicht; die Karten lesen sie selbst
+  aus der Konfiguration.

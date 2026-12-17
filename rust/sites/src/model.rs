@@ -9,6 +9,9 @@ pub struct SitesConfig {
     pub sites: Vec<Site>,
     #[serde(default)]
     pub general: General,
+    /// Unbekannte Schlüssel bleiben erhalten
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -21,7 +24,10 @@ pub enum SiteMode {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Site {
+    /// fehlt sie, meldet `normalize` den Fehler (statt eines JSON-Fehlers ohne Pfad)
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub name: String,
     #[serde(default = "default_icon")]
     pub icon: String,

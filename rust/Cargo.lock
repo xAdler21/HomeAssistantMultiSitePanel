@@ -119,8 +119,10 @@ name = "msp_py"
 version = "1.0.0"
 dependencies = [
  "msp_automaton",
+ "msp_common",
  "msp_energy",
  "msp_sites",
+ "msp_time",
  "pyo3",
  "serde_json",
 ]
@@ -159,8 +161,11 @@ name = "msp_wasm"
 version = "1.0.0"
 dependencies = [
  "msp_automaton",
+ "msp_common",
  "msp_energy",
  "msp_sites",
+ "msp_strategy",
+ "msp_time",
  "serde_json",
  "wasm-bindgen",
 ]

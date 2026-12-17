@@ -1,0 +1,32 @@
+{
+  "entities": [
+    {"entity_id": "weather.forecast_home"},
+    {"entity_id": "light.werkbank", "area_id": "werkbank"}
+  ],
+  "devices": [],
+  "floors": [
+    {"floor_id": "werkstatt", "name": "Werkstatt", "level": 0},
+    {"floor_id": "buero", "name": "Büro", "level": 0},
+    {"floor_id": "neue_halle", "name": "neue Halle", "level": 0},
+    {"floor_id": "og", "name": "1. Stock", "level": 1},
+    {"floor_id": "eg", "name": "Erdgeschoss", "level": 0},
+    {"floor_id": "keller", "name": "Keller", "level": -1},
+    {"floor_id": "birkenweg", "name": "Birkenweg", "level": 0},
+    {"floor_id": "feld_wohnhaus", "name": "Feld Wohnhaus", "level": 0},
+    {"floor_id": "feld_halle", "name": "FeldHalle", "level": 0}
+  ],
+  "areas": [
+    {"area_id": "werkbank", "name": "Werkbank", "floor_id": "werkstatt"},
+    {"area_id": "buero_links", "name": "Büro links", "floor_id": "buero"},
+    {"area_id": "halle_neu", "name": "Halle", "floor_id": "neue_halle"},
+    {"area_id": "schlafzimmer", "name": "Schlafzimmer", "floor_id": "og"},
+    {"area_id": "kueche", "name": "Küche", "floor_id": "eg"},
+    {"area_id": "heizraum", "name": "Heizraum", "floor_id": "keller"},
+    {"area_id": "gaestezimmer", "name": "Gästezimmer", "floor_id": "birkenweg"},
+    {"area_id": "wohnzimmer_feld", "name": "Wohnzimmer", "floor_id": "feld_wohnhaus"},
+    {"area_id": "lager", "name": "Lager", "floor_id": "feld_halle"},
+    {"area_id": "hof", "name": "Hof"},
+    {"area_id": "aussen", "name": "Außen"}
+  ],
+  "labels": [{"label_id": "favorit", "name": "Favorit"}]
+}

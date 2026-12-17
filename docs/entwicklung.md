@@ -44,6 +44,6 @@ cd frontend; npm run build; npm run lint; npm run typecheck; npm test; cd ..
 
 ## Paket bauen
 
-`werkzeuge/paket.ps1` baut dieselbe ZIP wie das Release (Frontend, Rust-Kern für HA OS) nach
+`werkzeuge/deploy.ps1` baut dieselbe ZIP wie das Release (Frontend, Rust-Kern für HA OS) nach
 `C:\Users\User\.cache\multisite\paket\multisite_panel.zip`. Inhalt nach
 `/homeassistant/custom_components/multisite_panel/` hochladen (Web-Add-on), dann HA neu starten.

@@ -77,7 +77,7 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
   "entities": [{"entity_id": "light.x", "device_id": "d1"|null, "area_id": "a1"|null, "labels": [],
                 "hidden": false, "disabled": false, "entity_category": null|"config"|"diagnostic",
                 "name": "Anzeigename"|null}],
-  "devices":  [{"id": "d1", "area_id": "a1"|null, "via_device_id": null, "name": "…"}],
+  "devices":  [{"id": "d1", "area_id": "a1"|null, "via_device_id": null, "parent_device_id": null, "name": "…"}],
   "areas":    [{"area_id": "a1", "name": "Küche", "floor_id": "f1"|null, "labels": [], "icon": null}],
   "floors":   [{"floor_id": "f1", "name": "EG", "level": 0, "icon": null}],
   "labels":   [{"label_id": "favorit", "name": "Favorit"}]
@@ -90,8 +90,8 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 
 Regeln der Strategie (Plan 5.2): Domains aus `general.domains`; ausgeschlossen sind versteckte und
 deaktivierte Entitäten, `entity_category` config/diagnostic und das Label `general.hide_label`. Der Bereich
-kommt von der Entität, sonst vom Gerät (bei Child Devices über `via_device_id` bis zum ersten Gerät mit
-Bereich). Sortierung nach Domain-Reihenfolge, dann Name. Views: `start`, je Standort `<site>`, je Etage
+kommt von der Entität, sonst vom Gerät, sonst vom übergeordneten Gerät (`parent_device_id`, Child Devices
+ab HA 2026.11, eine Ebene; wie `getEntityAreaId` im HA-Frontend). `via_device_id` (Hub) vererbt keinen Bereich. Sortierung nach Domain-Reihenfolge, dann Name. Views: `start`, je Standort `<site>`, je Etage
 `<site>-<floor>` (Subview), `strom`, `waerme`. `users` → `visible: [{user: id}]`. Ausgabe nur normale Karten
 (`tile`, `heading`, `statistics-graph`, …) und `custom:multisite-*`.
 
@@ -225,10 +225,27 @@ custom_components/multisite_panel/
 - Import aus 0.4: Fehlt der Store `sites` und gibt es `.storage/multisite_panel.config`, ruft die Einrichtung
   `migrate_v04` auf, speichert das Ergebnis, meldet „bitte prüfen“ als Reparaturen-Hinweis und lässt die alte
   Datei liegen.
-- Websocket (Präfix `multisite_panel/`): `config/subscribe` → `{"sites", "energy", "plans", "version"}` sofort und
-  nach jedem Speichern; `sites/save`, `energy/save`, `energy/balance`, `energy/ems_suggest`, `automaton/list`,
-  `automaton/get`, `automaton/save`, `automaton/delete`, `automaton/subscribe` (Werte + Log eines Schaltplans),
-  `export`, `import`.
+- Websocket (Präfix `multisite_panel/`; Lesen alle angemeldeten Benutzer, sonst `require_admin`):
+
+  | Befehl | Felder | Antwort |
+  |---|---|---|
+  | `config/subscribe` | – | Ereignisse `{"sites", "energy", "plans", "version"}` sofort und nach jedem Speichern |
+  | `sites/save` (Admin) | `config` | `{"config"}` normalisiert; Fehler `invalid` mit `issues` |
+  | `sites/diagnose` | – | `{"issues"}` der Standorte |
+  | `diagnose` (Admin) | – | `{"issues"}` aller Bereiche, Pfade mit Präfix `sites.`, `energy.`, `automaton.<id>.` |
+  | `energy/save` (Admin) | `config` | `{"config"}` |
+  | `energy/balance` | `medium`, `period` (`day`/`week`/`month`/`year`), `offset` (≤ 0), `site` | `{"start", "end", "balance"}` |
+  | `energy/ems_suggest` (Admin) | – | `{"suggestions", "templates"}` |
+  | `automaton/list` (Admin) | – | `{"circuits": [Kurzfassung], "catalog": [BlockDef]}` |
+  | `automaton/get` (Admin) | `circuit_id` | `{"circuit", "issues"}` |
+  | `automaton/save` (Admin) | `circuit` | `{"circuit", "issues"}`; Fehler `invalid` mit `issues` |
+  | `automaton/delete` (Admin) | `circuit_id` | – |
+  | `automaton/subscribe` (Admin) | `circuit_id` | Ereignisse `{"values", "log"}` zuerst vollständig, dann nur Änderungen |
+  | `export` (Admin) | `format` (`yaml`/`json`) | `{"text"}` mit `sites`, `energy`, `plans`, `automaton` |
+  | `import` (Admin) | `text`, `source` (`export`/`v04`) | `{"issues"}` |
+
+  Prüfen, Probelauf und Blockkatalog des Automaton laufen im Browser über WASM (Entscheidung E4), darum gibt
+  es dafür keine Websocket-Befehle.
 - Frontend: `/multisite_panel/dist` → `frontend/dist`; `multisite.js?v=<hash>` per `add_extra_js_url`; Panels
   `multisite` (Element `multisite-setup-panel`) und `automaton` (`multisite-automaton-panel`), beide `require_admin`.
 - Aktionen des Automaton laufen mit einem eigenen `Context`; vorher wird das Ereignis `multisite_panel_automaton`

@@ -1,0 +1,11 @@
+automaton_reload:
+automaton_trigger_button:
+  fields:
+    circuit:
+      required: true
+      selector:
+        text:
+    node:
+      required: true
+      selector:
+        text:

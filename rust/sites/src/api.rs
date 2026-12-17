@@ -1,0 +1,128 @@
+//! JSON-Schnittstelle für die Hüllen `rust/py` und `rust/wasm` (docs/architektur.md 2.1): JSON-Text rein,
+//! JSON-Text raus, Fehler als `ApiError`.
+
+use msp_common::{ApiError, ApiResult, has_errors, parse, to_json};
+
+use crate::model::SitesConfig;
+
+/// Normalisierte `SitesConfig`; bei Hinweisen der Stufe `error` ein Fehler `invalid` mit allen Hinweisen.
+pub fn sites_normalize(config: &str) -> ApiResult<String> {
+    let (config, issues) = crate::normalize::normalize(parse("SitesConfig", config)?);
+    if has_errors(&issues) {
+        return Err(ApiError::invalid(issues));
+    }
+    Ok(to_json(&config))
+}
+
+/// `{site_id: {"floors": [..], "areas": [..], "extra_areas": [..]}}`
+pub fn sites_resolve(config: &str, registry: &str) -> ApiResult<String> {
+    let config: SitesConfig = parse("SitesConfig", config)?;
+    Ok(to_json(&crate::resolve::resolve(
+        &config,
+        &parse("Registry", registry)?,
+    )))
+}
+
+/// `[Issue]`
+pub fn sites_diagnose(config: &str, registry: &str) -> ApiResult<String> {
+    let config: SitesConfig = parse("SitesConfig", config)?;
+    Ok(to_json(&crate::diagnose::diagnose(
+        &config,
+        &parse("Registry", registry)?,
+    )))
+}
+
+/// `{"sites": SitesConfig, "energy": EnergyConfig, "plans": [..], "issues": [Issue]}`
+pub fn migrate_v04(old: &str, registry: &str) -> ApiResult<String> {
+    let old = parse("Konfiguration 0.4", old)?;
+    Ok(to_json(&crate::migrate::migrate_v04(
+        old,
+        &parse("Registry", registry)?,
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn value(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    const REGISTRY: &str = r#"{"floors": [{"floor_id": "eg", "name": "EG"}],
+        "areas": [{"area_id": "kueche", "name": "Küche", "floor_id": "eg"}, {"area_id": "hof", "name": "Hof"}]}"#;
+
+    #[test]
+    fn normalize_ok_and_invalid() {
+        let out = value(&sites_normalize(r#"{"sites": [{"id": " a ", "name": "A"}]}"#).unwrap());
+        assert_eq!(out["sites"][0]["id"], json!("a"));
+        assert_eq!(out["sites"][0]["icon"], json!("mdi:home"));
+        assert_eq!(out["general"]["domains"].as_array().unwrap().len(), 12);
+
+        // nur Warnungen: trotzdem gültig
+        assert!(
+            sites_normalize(r#"{"sites": [{"id": "a", "name": "A", "icon": "home"}]}"#).is_ok()
+        );
+
+        let err = sites_normalize(r#"{"sites": [{"id": "A", "name": ""}]}"#).unwrap_err();
+        assert_eq!(err.code, "invalid");
+        assert_eq!(err.issues.len(), 2);
+        let err = value(&err.to_json());
+        assert_eq!(err["issues"][0]["level"], json!("error"));
+        assert_eq!(err["issues"][0]["path"], json!("sites[0].id"));
+
+        assert_eq!(sites_normalize("{kaputt").unwrap_err().code, "bad_json");
+    }
+
+    #[test]
+    fn resolve_format() {
+        let out = sites_resolve(
+            r#"{"sites": [{"id": "a", "name": "A", "floors": ["eg"], "areas": ["hof"]}]}"#,
+            REGISTRY,
+        );
+        assert_eq!(
+            value(&out.unwrap()),
+            json!({"a": {"floors": ["eg"], "areas": ["kueche", "hof"], "extra_areas": ["hof"]}})
+        );
+        assert_eq!(
+            sites_resolve("{}", r#"{"floors": 5}"#).unwrap_err().code,
+            "bad_json"
+        );
+    }
+
+    #[test]
+    fn diagnose_format() {
+        let out = value(
+            &sites_diagnose(
+                r#"{"sites": [{"id": "a", "name": "A", "areas": ["teich"]}]}"#,
+                REGISTRY,
+            )
+            .unwrap(),
+        );
+        let issues = out.as_array().unwrap();
+        assert_eq!(
+            issues[0],
+            json!({"level": "warning", "code": "unknown_area", "path": "sites[0].areas[0]",
+            "message": "Bereich „teich“ gibt es in Home Assistant nicht", "node": null})
+        );
+    }
+
+    #[test]
+    fn migrate_format() {
+        let out = value(
+            &migrate_v04(
+                r#"{"standorte": [{"id": "a", "name": "A", "etagen": ["eg"]}]}"#,
+                REGISTRY,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out["sites"]["sites"][0]["floors"], json!(["eg"]));
+        assert_eq!(
+            out["energy"],
+            json!({"nodes": [], "edges": [], "heating_systems": []})
+        );
+        assert_eq!(out["plans"], json!([]));
+        assert!(out["issues"].is_array());
+    }
+}

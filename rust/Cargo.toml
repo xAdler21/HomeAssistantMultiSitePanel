@@ -19,8 +19,14 @@ msp_strategy = { path = "strategy" }
 msp_energy = { path = "energy" }
 msp_sites = { path = "sites" }
 
+# Release (Python-Modul): Panics müssen abwickeln, PyO3 macht daraus eine Python-Ausnahme.
+# Mit abort würde jede Rust-Panik den ganzen Home-Assistant-Prozess beenden.
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# WASM fürs Frontend (frontend/build.mjs): wasm32 wickelt nicht ab, abort spart Größe.
+[profile.wasm]
+inherits = "release"
 panic = "abort"

@@ -1,0 +1,283 @@
+//! Live-Fluss: Leistung je Knoten und Kante, Status, Rest-Knoten „nicht erfasst“ (Plan 7.2).
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::graph::{Filter, Sub};
+use crate::model::{EnergyConfig, Measurement};
+
+/// Ab dieser Abweichung (Anteil der Elternleistung) erscheint der Rest auch, wenn alle Kinder gemessen sind.
+pub const REST_THRESHOLD: f64 = 0.01;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Flow {
+    pub nodes: BTreeMap<String, FlowNode>,
+    pub edges: Vec<FlowEdge>,
+    pub rest: Vec<Rest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FlowNode {
+    /// W nach `power_invert`; `None` = unbekannt
+    pub power: Option<f64>,
+    pub measured: bool,
+    pub status: Status,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ok,
+    Planned,
+    None,
+    Estimated,
+    Partial,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FlowEdge {
+    pub from: String,
+    pub to: String,
+    pub power: Option<f64>,
+    /// 1 = in Kantenrichtung, -1 = dagegen (z. B. Einspeisung), 0 = kein Fluss oder unbekannt
+    pub direction: i8,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Rest {
+    pub parent: String,
+    pub power: f64,
+}
+
+/// `values`: rohe Leistung in W je Knoten-ID (`None` oder fehlend = unbekannt).
+/// Gerechnet wird über das ganze Medium, ausgegeben nur der Teilgraph des Filters.
+pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: &Filter) -> Flow {
+    let sub = Sub::new(cfg, &filter.medium_only());
+    let view = Sub::new(cfg, filter);
+    // Ein Wert zählt nur bei measurement full/partial/estimated.
+    let power: Vec<Option<f64>> = sub
+        .nodes
+        .iter()
+        .map(|n| {
+            let raw = values.get(&n.id).copied().flatten()?;
+            let w = if n.sensors.power_invert { -raw } else { raw };
+            n.measurement.is_measured().then_some(w)
+        })
+        .collect();
+    let edge_power = |to: usize| {
+        if sub.single_parent(to) {
+            power[to]
+        } else {
+            None
+        }
+    };
+
+    let nodes = sub
+        .nodes
+        .iter()
+        .zip(&power)
+        .filter(|(n, _)| view.contains(&n.id))
+        .map(|(n, &p)| {
+            let status = match (n.measurement, p) {
+                (Measurement::None, _) => Status::None,
+                (Measurement::Planned, _) => Status::Planned,
+                (_, None) => Status::Unavailable,
+                (Measurement::Full, _) => Status::Ok,
+                (Measurement::Partial, _) => Status::Partial,
+                (Measurement::Estimated, _) => Status::Estimated,
+            };
+            (
+                n.id.clone(),
+                FlowNode {
+                    power: p,
+                    measured: p.is_some(),
+                    status,
+                },
+            )
+        })
+        .collect();
+
+    let edges = sub
+        .edges
+        .iter()
+        .filter(|&&(a, b)| view.contains(&sub.nodes[a].id) && view.contains(&sub.nodes[b].id))
+        .map(|&(a, b)| {
+            let p = edge_power(b);
+            FlowEdge {
+                from: sub.nodes[a].id.clone(),
+                to: sub.nodes[b].id.clone(),
+                power: p,
+                direction: p.map_or(0, |p| (p > 0.0) as i8 - (p < 0.0) as i8),
+            }
+        })
+        .collect();
+
+    let rest = (0..sub.nodes.len())
+        .filter(|&v| view.contains(&sub.nodes[v].id))
+        .filter_map(|v| {
+            let parent = power[v]?;
+            let kids: Vec<Option<f64>> = sub.children[v].iter().map(|&c| edge_power(c)).collect();
+            if kids.is_empty() {
+                return None;
+            }
+            let rest = parent - kids.iter().flatten().sum::<f64>();
+            (kids.contains(&None) || rest.abs() > REST_THRESHOLD * parent.abs()).then(|| Rest {
+                parent: sub.nodes[v].id.clone(),
+                power: rest,
+            })
+        })
+        .collect();
+
+    Flow { nodes, edges, rest }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::beispiel;
+    use serde_json::json;
+
+    fn values(v: serde_json::Value) -> BTreeMap<String, Option<f64>> {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn electricity() -> Filter {
+        serde_json::from_value(json!({"medium": "electricity"})).unwrap()
+    }
+
+    fn edge<'a>(f: &'a Flow, from: &str, to: &str) -> &'a FlowEdge {
+        f.edges
+            .iter()
+            .find(|e| e.from == from && e.to == to)
+            .unwrap()
+    }
+
+    #[test]
+    fn invert_status_direction_rest() {
+        let cfg = beispiel();
+        let f = flow(
+            &cfg,
+            &values(
+                json!({"netz": 99.0, "zaehler_birkenweg": 5000.0, "gaestehaus": 1200.0,
+                           "pv_halle": 3000.0, "werkstatt": 400.0, "wallbox": null}),
+            ),
+            &electricity(),
+        );
+        // PV meldet Erzeugung positiv, power_invert macht daraus Einspeisung (negativ)
+        assert_eq!(f.nodes["pv_halle"].power, Some(-3000.0));
+        assert_eq!(edge(&f, "zaehler_birkenweg", "pv_halle").direction, -1);
+        assert_eq!(edge(&f, "netz", "zaehler_birkenweg").power, Some(5000.0));
+        assert_eq!(edge(&f, "netz", "zaehler_birkenweg").direction, 1);
+        // measurement none/planned: Wert zählt nicht
+        assert_eq!(f.nodes["netz"].power, None);
+        assert_eq!(f.nodes["netz"].status, Status::None);
+        assert_eq!(f.nodes["werkstatt"].status, Status::None);
+        assert_eq!(f.nodes["wallbox"].status, Status::Planned);
+        assert_eq!(edge(&f, "zaehler_birkenweg", "werkstatt").power, None);
+        assert_eq!(edge(&f, "zaehler_birkenweg", "werkstatt").direction, 0);
+        assert_eq!(f.nodes["zaehler_birkenweg"].status, Status::Ok);
+        assert!(f.nodes["zaehler_birkenweg"].measured);
+        // Rest: 5000 − (1200 − 3000) = 6800, Werkstatt nicht gemessen
+        assert_eq!(
+            f.rest,
+            [
+                Rest {
+                    parent: "zaehler_birkenweg".into(),
+                    power: 6800.0
+                },
+                Rest {
+                    parent: "gaestehaus".into(),
+                    power: 1200.0
+                },
+            ]
+        );
+        assert!(!f.nodes.contains_key("kessel_4a"));
+    }
+
+    #[test]
+    fn site_view_counts_children_of_other_sites() {
+        let f = flow(
+            &beispiel(),
+            &values(json!({"zaehler_birkenweg": 5000.0, "gaestehaus": 1200.0, "pv_halle": 3000.0})),
+            &serde_json::from_value(json!({"medium": "electricity", "site": "am_feld"})).unwrap(),
+        );
+        let ids: Vec<&str> = f.nodes.keys().map(String::as_str).collect();
+        assert_eq!(ids, ["netz", "pv_halle", "werkstatt", "zaehler_birkenweg"]);
+        assert_eq!(f.edges.len(), 3);
+        // Gästehaus (Birkenweg) ist gemessen, gehört also nicht zu „nicht erfasst“: 5000 − (1200 − 3000)
+        assert_eq!(
+            f.rest,
+            [Rest {
+                parent: "zaehler_birkenweg".into(),
+                power: 6800.0
+            }]
+        );
+    }
+
+    #[test]
+    fn unavailable_and_no_rest_without_parent() {
+        let f = flow(
+            &beispiel(),
+            &values(json!({"gaestehaus": 800.0})),
+            &electricity(),
+        );
+        assert_eq!(f.nodes["zaehler_birkenweg"].status, Status::Unavailable);
+        assert!(!f.nodes["zaehler_birkenweg"].measured);
+        assert_eq!(
+            f.rest,
+            [Rest {
+                parent: "gaestehaus".into(),
+                power: 800.0
+            }]
+        );
+    }
+
+    #[test]
+    fn rest_threshold_when_all_children_measured() {
+        let cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [
+                {"id": "a", "medium": "electricity", "kind": "meter", "measurement": "full"},
+                {"id": "b", "medium": "electricity", "kind": "building", "measurement": "full"},
+                {"id": "c", "medium": "electricity", "kind": "building", "measurement": "estimated"}
+            ],
+            "edges": [{"from": "a", "to": "b"}, {"from": "a", "to": "c"}]
+        }))
+        .unwrap();
+        let f = Filter::default();
+        // 1000 − 600 − 395 = 5 W = 0,5 % → kein Rest
+        let r = flow(&cfg, &values(json!({"a": 1000, "b": 600, "c": 395})), &f);
+        assert!(r.rest.is_empty());
+        assert_eq!(r.nodes["c"].status, Status::Estimated);
+        // 20 W = 2 % → Rest
+        let r = flow(&cfg, &values(json!({"a": 1000, "b": 600, "c": 380})), &f);
+        assert_eq!(
+            r.rest,
+            [Rest {
+                parent: "a".into(),
+                power: 20.0
+            }]
+        );
+    }
+
+    #[test]
+    fn child_with_two_parents_counts_as_unknown() {
+        let cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [
+                {"id": "z1", "medium": "electricity", "kind": "meter", "measurement": "full"},
+                {"id": "z2", "medium": "electricity", "kind": "meter", "measurement": "full"},
+                {"id": "halle", "medium": "electricity", "kind": "building", "measurement": "full"}
+            ],
+            "edges": [{"from": "z1", "to": "halle"}, {"from": "z2", "to": "halle"}]
+        }))
+        .unwrap();
+        let r = flow(
+            &cfg,
+            &values(json!({"z1": 100, "z2": 50, "halle": 150})),
+            &Filter::default(),
+        );
+        assert!(r.edges.iter().all(|e| e.power.is_none()));
+        assert_eq!(r.rest.len(), 2);
+    }
+}

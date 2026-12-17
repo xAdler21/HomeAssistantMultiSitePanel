@@ -28,7 +28,11 @@ pub fn resolve(config: &SitesConfig, registry: &Registry) -> BTreeMap<String, Re
                 for floor in &site.floors {
                     if registry.floors.iter().any(|f| &f.floor_id == floor) {
                         r.floors.push(floor.clone());
-                        for area in registry.areas.iter().filter(|a| a.floor_id.as_ref() == Some(floor)) {
+                        for area in registry
+                            .areas
+                            .iter()
+                            .filter(|a| a.floor_id.as_ref() == Some(floor))
+                        {
                             push_unique(&mut r.areas, &area.area_id);
                         }
                     }

@@ -9,5 +9,43 @@
     "abort": {
       "single_instance_allowed": "Das Multi-Site Panel ist schon eingerichtet."
     }
+  },
+  "issues": {
+    "import_v04": {
+      "title": "Konfiguration aus Version 0.4 übernommen",
+      "description": "{sites} Standorte und die Versorgung wurden aus der alten Konfiguration übernommen. {review} Energie-Knoten sind als „bitte prüfen“ markiert: im Panel Multi-Site → Energie kontrollieren.\n\nHinweise:\n{issues}\n\nDie alte Datei .storage/multisite_panel.config bleibt als Sicherung liegen."
+    },
+    "automaton_error": {
+      "title": "Automaton: Fehler in „{name}“",
+      "description": "Der Schaltplan „{name}“ meldet Fehler:\n\n{errors}\n\nIm Panel Automaton den Schaltplan öffnen und prüfen. Der Hinweis verschwindet, wenn der Schaltplan gespeichert oder gelöscht wird."
+    }
+  },
+  "services": {
+    "automaton_reload": {
+      "name": "Automaton neu laden",
+      "description": "Lädt alle Schaltpläne neu aus dem Speicher. Zustände (Speicher, laufende Timer) bleiben erhalten."
+    },
+    "automaton_trigger_button": {
+      "name": "Automaton-Taster drücken",
+      "description": "Löst einen Taster-Block wie einen Tastendruck aus.",
+      "fields": {
+        "circuit": {
+          "name": "Schaltplan",
+          "description": "ID des Schaltplans."
+        },
+        "node": {
+          "name": "Block",
+          "description": "ID des Taster-Blocks."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Das Multi-Site Panel ist nicht eingerichtet."
+    },
+    "unknown_button": {
+      "message": "Im Schaltplan {circuit} gibt es keinen Taster {node}."
+    }
   }
 }

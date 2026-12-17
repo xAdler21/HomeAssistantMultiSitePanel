@@ -26,11 +26,23 @@ pub enum Level {
 
 impl Issue {
     pub fn error(code: &str, path: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { level: Level::Error, code: code.into(), path: path.into(), message: message.into(), node: None }
+        Self {
+            level: Level::Error,
+            code: code.into(),
+            path: path.into(),
+            message: message.into(),
+            node: None,
+        }
     }
 
     pub fn warning(code: &str, path: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { level: Level::Warning, code: code.into(), path: path.into(), message: message.into(), node: None }
+        Self {
+            level: Level::Warning,
+            code: code.into(),
+            path: path.into(),
+            message: message.into(),
+            node: None,
+        }
     }
 
     pub fn with_node(mut self, node: impl Into<String>) -> Self {
@@ -50,13 +62,21 @@ pub struct ApiError {
 
 impl ApiError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Self { code: code.into(), message: message.into(), issues: Vec::new() }
+        Self {
+            code: code.into(),
+            message: message.into(),
+            issues: Vec::new(),
+        }
     }
 
     /// Fehler „ungültig“ mit allen Hinweisen der Stufe `error`.
     pub fn invalid(issues: Vec<Issue>) -> Self {
         let n = issues.iter().filter(|i| i.level == Level::Error).count();
-        Self { code: "invalid".into(), message: format!("{n} Fehler in der Konfiguration"), issues }
+        Self {
+            code: "invalid".into(),
+            message: format!("{n} Fehler in der Konfiguration"),
+            issues,
+        }
     }
 
     pub fn to_json(&self) -> String {
@@ -95,7 +115,10 @@ mod tests {
 
     #[test]
     fn error_json_roundtrip() {
-        let err = ApiError::invalid(vec![Issue::error("x", "a[0]", "kaputt"), Issue::warning("y", "", "naja")]);
+        let err = ApiError::invalid(vec![
+            Issue::error("x", "a[0]", "kaputt"),
+            Issue::warning("y", "", "naja"),
+        ]);
         assert_eq!(err.message, "1 Fehler in der Konfiguration");
         let back: ApiError = serde_json::from_str(&err.to_json()).unwrap();
         assert_eq!(back, err);

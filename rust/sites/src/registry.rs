@@ -42,8 +42,12 @@ pub struct DeviceEntry {
     pub id: String,
     #[serde(default)]
     pub area_id: Option<String>,
+    /// Hub, über den das Gerät verbunden ist (vererbt keinen Bereich)
     #[serde(default)]
     pub via_device_id: Option<String>,
+    /// Übergeordnetes Gerät bei Child Devices (ab HA 2026.11); vererbt seinen Bereich
+    #[serde(default)]
+    pub parent_device_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
 }
@@ -77,19 +81,22 @@ pub struct LabelEntry {
 }
 
 impl Registry {
-    /// Bereich einer Entität: eigener Bereich, sonst der des Geräts, sonst über `via_device_id` nach oben.
+    /// Bereich einer Entität wie im HA-Frontend (`getEntityAreaId`): eigener Bereich, sonst der des
+    /// Geräts, sonst der des übergeordneten Geräts (`parent_device_id`, eine Ebene). `via_device_id`
+    /// (Hub) vererbt keinen Bereich.
     pub fn entity_area<'a>(&'a self, entity: &'a EntityEntry) -> Option<&'a str> {
         if let Some(area) = entity.area_id.as_deref() {
             return Some(area);
         }
-        let mut device_id = entity.device_id.as_deref();
-        for _ in 0..8 {
-            let device = self.devices.iter().find(|d| Some(d.id.as_str()) == device_id)?;
-            if let Some(area) = device.area_id.as_deref() {
-                return Some(area);
-            }
-            device_id = device.via_device_id.as_deref();
-        }
-        None
+        let device = self.device(entity.device_id.as_deref()?)?;
+        device.area_id.as_deref().or_else(|| {
+            self.device(device.parent_device_id.as_deref()?)?
+                .area_id
+                .as_deref()
+        })
+    }
+
+    pub fn device(&self, id: &str) -> Option<&DeviceEntry> {
+        self.devices.iter().find(|d| d.id == id)
     }
 }

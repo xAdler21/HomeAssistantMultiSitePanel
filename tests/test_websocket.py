@@ -1,0 +1,103 @@
+"""Websocket: Konfiguration abonnieren, Standorte speichern (mit Labels), Rechte, Export/Import."""
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import floor_registry as fr
+from homeassistant.helpers import label_registry as lr
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
+
+from custom_components.multisite_panel.const import DOMAIN
+
+SITES: dict[str, Any] = {
+    "sites": [{"id": "lindenstrasse", "name": "Lindenstraße 4", "floors": ["eg"], "areas": ["hof"]}],
+    "general": {},
+}
+
+
+async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+    floors = fr.async_get(hass)
+    areas = ar.async_get(hass)
+    floors.async_create("EG")
+    areas.async_create("Küche", floor_id="eg")
+    areas.async_create("Hof")
+    areas.async_create("Garage")
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_subscribe_and_save(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "multisite_panel/config/subscribe"})
+    assert (await client.receive_json())["success"]
+    first = (await client.receive_json())["event"]
+    assert first["sites"]["sites"] == []
+    assert first["version"] == "1.0.0"
+
+    await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": SITES})
+    updated = (await client.receive_json())["event"]
+    saved = await client.receive_json()
+    assert saved["success"], saved
+    assert updated["sites"]["sites"][0]["id"] == "lindenstrasse"
+    assert updated["sites"]["general"]["hide_label"] == "ausblenden"
+
+    # Label standort_<id> an den Bereichen des Standorts, nicht an anderen
+    areas = ar.async_get(hass)
+    assert "standort_lindenstrasse" in areas.async_get_area("kuche").labels
+    assert "standort_lindenstrasse" in areas.async_get_area("hof").labels
+    assert not areas.async_get_area("garage").labels
+    assert lr.async_get(hass).async_get_label("standort_lindenstrasse").name == "Standort Lindenstraße 4"
+
+    # Standort wieder weg → Label weg
+    await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": {"sites": []}})
+    await client.receive_json()
+    assert (await client.receive_json())["success"]
+    assert not areas.async_get_area("kuche").labels
+    assert lr.async_get(hass).async_get_label("standort_lindenstrasse") is None
+
+
+async def test_invalid_sites_rejected(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "multisite_panel/sites/save", "config": {"sites": [{"id": "Nicht gültig", "name": ""}]}}
+    )
+    result = await client.receive_json()
+    assert not result["success"]
+    assert result["error"]["code"] == "invalid"
+
+
+async def test_save_requires_admin(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_read_only_access_token: str
+) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": SITES})
+    result = await client.receive_json()
+    assert not result["success"]
+    assert result["error"]["code"] == "unauthorized"
+
+
+async def test_export_import_roundtrip(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": SITES})
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "multisite_panel/export"})
+    text = (await client.receive_json())["result"]["text"]
+    assert "lindenstrasse" in text
+
+    await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": {"sites": []}})
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "multisite_panel/import", "text": text})
+    assert (await client.receive_json())["success"]
+    assert (
+        hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data.sites["sites"][0]["id"]
+        == "lindenstrasse"
+    )
