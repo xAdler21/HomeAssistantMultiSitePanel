@@ -3,7 +3,7 @@
 //! Ebene = längster Pfad von den Wurzeln. Reihenfolge in der Ebene: Baryzentrum-Durchläufe (abwechselnd
 //! nach Eltern und nach Kindern), behalten wird die Reihenfolge mit den wenigsten Kreuzungen. Jede Ebene
 //! ist senkrecht zur höchsten Ebene zentriert. `x`/`y` sind die linke obere Ecke eines Knotens.
-//! Manuelle `position` überschreibt `x`/`y` (die Ebene bleibt). Rest-Knoten („nicht erfasst“) heißen
+//! Manuelle `position` überschreibt `x`/`y` (die Ebene bleibt), begrenzt auf ≥ 0. Rest-Knoten („nicht erfasst“) heißen
 //! `rest:<parent>` und stehen als letztes Kind des Elternknotens in der nächsten Ebene; sie bekommen
 //! einen Platz bei jedem Knoten mit Messung (full/partial/estimated) und Kindern im Medium (wie im Fluss
 //! auch an anderen Standorten), damit das Bild nicht springt, wenn der Rest live erscheint.
@@ -79,10 +79,9 @@ pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
         let rests: Vec<usize> = row.iter().copied().filter(|&v| v >= real).collect();
         for r in rests {
             let kids = &children[parents[r][0]];
-            let from = row
-                .iter()
-                .position(|&v| v == r)
-                .expect("Rest in seiner Ebene");
+            let Some(from) = row.iter().position(|&v| v == r) else {
+                continue;
+            };
             if let Some(s) = row.iter().rposition(|&v| v != r && kids.contains(&v)) {
                 row.remove(from);
                 row.insert(if s > from { s } else { s + 1 }, r);
@@ -96,7 +95,8 @@ pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
         let offset = (tallest - row.len()) as f64 / 2.0;
         for (i, &v) in row.iter().enumerate() {
             let (x, y) = match sub.nodes.get(v).and_then(|n| n.position.as_ref()) {
-                Some(p) => (p.x, p.y),
+                // links/oben begrenzt, damit `width`/`height` alle Knoten umfassen
+                Some(p) => (p.x.max(0.0), p.y.max(0.0)),
                 None => (
                     l as f64 * (NODE_W + GAP_X),
                     (i as f64 + offset) * (NODE_H + GAP_Y),
@@ -202,37 +202,41 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
+    fn medium(m: &str) -> Filter {
+        serde_json::from_value(json!({ "medium": m })).unwrap()
+    }
+
     #[test]
     fn deterministic_and_no_overlap() {
         let c = beispiel();
-        let a = layout(&c, &Filter::default());
-        let b = layout(&c, &Filter::default());
-        assert_eq!(
-            serde_json::to_string(&a).unwrap(),
-            serde_json::to_string(&b).unwrap()
-        );
-        // alle Knoten plus Rest-Plätze bei zaehler_birkenweg, gaestehaus (full) und kessel_4a (partial)
-        assert_eq!(a.nodes.len(), c.nodes.len() + 3);
-        let boxes: Vec<&Placed> = a.nodes.values().collect();
-        for (i, p) in boxes.iter().enumerate() {
-            for q in &boxes[i + 1..] {
-                let apart = p.x + NODE_W <= q.x
-                    || q.x + NODE_W <= p.x
-                    || p.y + NODE_H <= q.y
-                    || q.y + NODE_H <= p.y;
-                assert!(apart, "Überlappung: {p:?} {q:?}");
+        // Strom: 6 Knoten + Rest-Plätze bei zaehler_birkenweg und gaestehaus (full);
+        // Wärme: 4 Knoten + Rest-Platz bei kessel_4a (partial)
+        for (m, count) in [("electricity", 8), ("heat", 5)] {
+            let a = layout(&c, &medium(m));
+            let b = layout(&c, &medium(m));
+            assert_eq!(
+                serde_json::to_string(&a).unwrap(),
+                serde_json::to_string(&b).unwrap()
+            );
+            assert_eq!(a.nodes.len(), count, "{m}");
+            let boxes: Vec<&Placed> = a.nodes.values().collect();
+            for (i, p) in boxes.iter().enumerate() {
+                for q in &boxes[i + 1..] {
+                    let apart = p.x + NODE_W <= q.x
+                        || q.x + NODE_W <= p.x
+                        || p.y + NODE_H <= q.y
+                        || q.y + NODE_H <= p.y;
+                    assert!(apart, "Überlappung: {p:?} {q:?}");
+                }
+                assert!(p.x + NODE_W <= a.width && p.y + NODE_H <= a.height);
             }
-            assert!(p.x + NODE_W <= a.width && p.y + NODE_H <= a.height);
         }
     }
 
     #[test]
     fn layers_are_longest_path_and_rest_next_to_parent() {
         let c = beispiel();
-        let l = layout(
-            &c,
-            &serde_json::from_value(json!({"medium": "electricity"})).unwrap(),
-        );
+        let l = layout(&c, &medium("electricity"));
         assert_eq!(l.nodes["netz"].layer, 0);
         assert_eq!(l.nodes["zaehler_birkenweg"].layer, 1);
         assert_eq!(l.nodes["wallbox"].layer, 3);
@@ -252,7 +256,7 @@ mod tests {
                       {"id": "c", "medium": "heat", "kind": "building"}],
             "edges": [{"from": "a", "to": "c"}, {"from": "a", "to": "b"}, {"from": "b", "to": "c"}]
         }));
-        assert_eq!(layout(&c, &Filter::default()).nodes["c"].layer, 2);
+        assert_eq!(layout(&c, &medium("heat")).nodes["c"].layer, 2);
     }
 
     #[test]
@@ -265,7 +269,7 @@ mod tests {
                       {"id": "d", "medium": "electricity", "kind": "building"}],
             "edges": [{"from": "b", "to": "c"}, {"from": "a", "to": "d"}]
         }));
-        let l = layout(&c, &Filter::default());
+        let l = layout(&c, &medium("electricity"));
         assert!(l.nodes["a"].y < l.nodes["b"].y);
         assert!(l.nodes["d"].y < l.nodes["c"].y);
     }
@@ -279,7 +283,8 @@ mod tests {
                       {"id": "b", "medium": "electricity", "kind": "building", "site": "b", "measurement": "full"}],
             "edges": [{"from": "m", "to": "b"}]
         }));
-        let f: Filter = serde_json::from_value(json!({"site": "a"})).unwrap();
+        let f: Filter =
+            serde_json::from_value(json!({"medium": "electricity", "site": "a"})).unwrap();
         let values = BTreeMap::from([
             ("m".to_string(), Some(100.0)),
             ("b".to_string(), Some(60.0)),
@@ -309,7 +314,7 @@ mod tests {
                       {"from": "q", "to": "d"}, {"from": "a", "to": "x"}, {"from": "c", "to": "y"},
                       {"from": "d", "to": "z"}]
         }));
-        let l = layout(&c, &Filter::default());
+        let l = layout(&c, &medium("electricity"));
         let mut row: Vec<(&str, f64)> = ["a", "b", "c", "d", "rest:p"]
             .into_iter()
             .map(|id| (id, l.nodes[id].y))
@@ -325,12 +330,21 @@ mod tests {
     }
 
     #[test]
-    fn manual_position_wins() {
+    fn manual_position_wins_but_stays_non_negative() {
         let mut c = beispiel();
         c.nodes[3].position = Some(serde_json::from_value(json!({"x": 1000, "y": -5})).unwrap());
-        let l = layout(&c, &Filter::default());
-        let p = &l.nodes[&c.nodes[3].id];
-        assert_eq!((p.x, p.y, p.layer), (1000.0, -5.0, 2));
+        c.nodes[1].position = Some(serde_json::from_value(json!({"x": -300, "y": 4000})).unwrap());
+        let l = layout(&c, &medium("electricity"));
+        let p = &l.nodes["werkstatt"];
+        assert_eq!((p.x, p.y, p.layer), (1000.0, 0.0, 2));
+        let p = &l.nodes["zaehler_birkenweg"];
+        assert_eq!((p.x, p.y, p.layer), (0.0, 4000.0, 1));
         assert_eq!(l.width, 1000.0 + NODE_W);
+        assert_eq!(l.height, 4000.0 + NODE_H);
+        for p in l.nodes.values() {
+            assert!(
+                p.x >= 0.0 && p.y >= 0.0 && p.x + NODE_W <= l.width && p.y + NODE_H <= l.height
+            );
+        }
     }
 }

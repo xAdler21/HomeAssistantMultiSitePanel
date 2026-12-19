@@ -4,7 +4,7 @@
 use crate::{Env, Interval, TimePoint, TimeWindow};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan};
+use jiff::{SignedDuration, Timestamp, ToSpan};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -18,8 +18,9 @@ pub(crate) fn parse_hhmm(s: &str) -> Option<Time> {
     Time::new(h.parse().ok()?, m.parse().ok()?, 0, 0).ok()
 }
 
-/// Start- oder Endpunkt am lokalen Datum `d`: Zeitpunkt (ms UTC) und Ortszeit (für den Vergleich „Ende ≤ Start“).
-/// Ungültige Uhrzeiten gelten als fehlend (vorher `validate_window`).
+/// Start- oder Endpunkt am lokalen Datum `d`: Zeitpunkt (ms UTC) und Ortszeit (für „Ende ≤ Start“ und die
+/// 24-h-Grenze; bei fester Uhrzeit die Uhrzeit selbst, auch in einer Sommerzeit-Lücke). Ungültige Uhrzeiten gelten
+/// als fehlend (vorher `validate_window`).
 fn resolve(point: &TimePoint, env: &Env, tz: &TimeZone, d: Date) -> Option<(i64, DateTime)> {
     match point {
         TimePoint::Time { time } => {
@@ -28,14 +29,33 @@ fn resolve(point: &TimePoint, env: &Env, tz: &TimeZone, d: Date) -> Option<(i64,
             Some((tz.to_timestamp(local).ok()?.as_millisecond(), local))
         }
         TimePoint::Sun { event, offset_min } => {
-            let ms = crate::sun_event(env, d, *event)? + i64::from(*offset_min) * 60_000;
+            let ms =
+                crate::sun_event(env, d, *event)?.saturating_add(i64::from(*offset_min) * 60_000);
             Some((ms, tz.to_datetime(Timestamp::from_millisecond(ms).ok()?)))
         }
     }
 }
 
-/// Das Fenster, das am lokalen Datum `d` startet. Ob es über Mitternacht läuft, entscheidet die Ortszeit
-/// (Ende ≤ Start); fällt es ganz in eine Sommerzeit-Lücke (z. B. 02:30–03:00 am Umstellungstag), gibt es keins.
+/// Läuft das Fenster über Mitternacht? Einmal je Jahr festgelegt: Start und Ende am 20. März (Tagundnachtgleiche)
+/// in Ortszeit verglichen, Ende ≤ Start ⇒ ja. So schaltet ein Sonnenereignis, das eine feste Zeit überholt, den Typ
+/// nicht um. Fehlt dort ein Ereignis (nur jenseits von etwa 84° Breite), gilt „gleicher Tag“.
+fn over_midnight(w: &TimeWindow, env: &Env, tz: &TimeZone, year: i16) -> bool {
+    let Ok(equinox) = Date::new(year, 3, 20) else {
+        return false;
+    };
+    match (
+        resolve(&w.start, env, tz, equinox),
+        resolve(&w.end, env, tz, equinox),
+    ) {
+        (Some((_, start)), Some((_, end))) => end <= start,
+        _ => false,
+    }
+}
+
+/// Das Fenster, das am lokalen Datum `d` startet, oder `None`. Gleicher Tag: Ende am selben Tag, kein Fenster,
+/// wenn es fehlt oder nicht nach dem Start liegt (Sonnenereignis hat die feste Zeit überholt; ganz in einer
+/// Sommerzeit-Lücke). Über Mitternacht: Ende am Folgetag (fehlt es, 24:00 des Starttags), kein Fenster, wenn es
+/// nicht nach dem Start oder mehr als 24 h (Ortszeit) danach liegt.
 fn occurrence(w: &TimeWindow, env: &Env, tz: &TimeZone, d: Date) -> Option<Interval> {
     if !w
         .weekdays
@@ -44,17 +64,20 @@ fn occurrence(w: &TimeWindow, env: &Env, tz: &TimeZone, d: Date) -> Option<Inter
         return None;
     }
     let (on, on_local) = resolve(&w.start, env, tz, d)?;
+    if !over_midnight(w, env, tz, d.year()) {
+        let (off, _) = resolve(&w.end, env, tz, d)?;
+        return (off > on).then_some(Interval { on, off });
+    }
     let next = d.tomorrow().ok()?;
-    let midnight = tz
-        .to_timestamp(next.to_datetime(Time::midnight()))
-        .ok()?
-        .as_millisecond();
-    let off = match resolve(&w.end, env, tz, d) {
-        Some((off, off_local)) if off_local > on_local => off,
-        Some(_) => resolve(&w.end, env, tz, next).map_or(midnight, |(off, _)| off),
-        None => midnight,
+    let (off, off_local) = match resolve(&w.end, env, tz, next) {
+        Some(end) => end,
+        None => {
+            let midnight = next.to_datetime(Time::midnight());
+            (tz.to_timestamp(midnight).ok()?.as_millisecond(), midnight)
+        }
     };
-    (off > on).then_some(Interval { on, off })
+    let within_a_day = off_local.duration_since(on_local) <= SignedDuration::from_hours(24);
+    (off > on && within_a_day).then_some(Interval { on, off })
 }
 
 /// Fenster der Starttage `Datum(t) + first ..= Datum(t) + last`, chronologisch. Ein neuer Start beendet das

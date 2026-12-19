@@ -5,18 +5,25 @@
 //!
 //! Festlegungen (docs/architektur.md 2.3, Punkt 7):
 //! - Wochentage: 0 = Montag … 6 = Sonntag. Der Wochentag eines Fensters ist der Tag seines Starts.
-//! - Ende ≤ Start (gleicher Tag) ⇒ das Fenster läuft über Mitternacht bis zum Ende am Folgetag. Verglichen
-//!   wird die Ortszeit; das gilt auch, wenn ein Sonnenereignis die feste Endzeit überholt (Juni:
-//!   Sonnenuntergang 21:15, Ende 21:00 ⇒ bis 21:00 am Folgetag).
+//! - Ob ein Fenster über Mitternacht läuft, steht je Konfiguration fest (nicht je Tag): Start und Ende werden
+//!   am 20. März (Tagundnachtgleiche) des jeweiligen Jahres in Ortszeit verglichen, Sonnenereignisse am Ort
+//!   aus [`Env`]. Ende ≤ Start ⇒ Typ „über Mitternacht“, sonst „gleicher Tag“. Fehlt dort ein Ereignis (nur
+//!   jenseits von etwa 84° Breite), gilt „gleicher Tag“. Bei zwei festen Uhrzeiten ist das genau der
+//!   Vergleich der Uhrzeiten.
+//! - Gleicher Tag: Liegt das Ende an einem Tag nicht nach dem Start (ein Sonnenereignis hat die feste Zeit
+//!   überholt, Juni: Sonnenuntergang 21:15, Ende 21:00) oder fehlt ein Ereignis (Polartag/-nacht), gibt es
+//!   an dem Tag kein Fenster.
+//! - Über Mitternacht: Ende am Folgetag; fehlt es dort, endet das Fenster um 24:00 Ortszeit des Starttags.
+//!   Liegt das Ende nicht nach dem Start oder mehr als 24 h (Ortszeit) danach, gibt es an dem Tag kein
+//!   Fenster. Fehlt der Start, gibt es an dem Tag ebenfalls keins.
 //! - Bei Sonnenereignis ± Versatz ist der Tag des Starts der Tag des Sonnenereignisses; ein Versatz über
 //!   Mitternacht ändert den Wochentag nicht.
 //! - Sonnenereignisse wie astral 2.2 (NOAA), das HA nutzt. Ihr Tag ist der Sonnentag, dessen Mittag auf das
 //!   lokale Datum fällt (Ereignisse kurz nach Mitternacht, etwa die Dämmerung im hohen Norden im Sommer,
 //!   gehören zum Vortag).
+//! - Sonnenhöhe mit Refraktion wie das Attribut `elevation` von `sun.sun` (astral `elevation`).
 //! - Nicht existierende Ortszeiten (Sprung in die Sommerzeit) werden nach vorn verschoben, doppelte
 //!   (Rücksprung) nehmen das erste Vorkommen (jiff `Disambiguation::Compatible`).
-//! - Gibt es ein Sonnenereignis an einem Tag nicht (Polartag/-nacht): fehlt der Start, gibt es an dem
-//!   Tag kein Fenster; fehlt das Ende, endet das Fenster um 24:00 Ortszeit des Starttags.
 
 use serde::{Deserialize, Serialize};
 
@@ -134,13 +141,14 @@ pub fn sun_event(env: &Env, date: jiff::civil::Date, event: SunEvent) -> Option<
     sun::event(env, date, event)
 }
 
-/// Sonnenhöhe in Grad (ohne Refraktion) zum Zeitpunkt `t`.
+/// Sonnenhöhe in Grad zum Zeitpunkt `t`, mit Refraktion wie das Attribut `elevation` von `sun.sun`
+/// (astral `elevation(observer, t)`).
 pub fn sun_elevation(env: &Env, t: i64) -> f64 {
     sun::elevation(env, t)
 }
 
-/// Nächster Zeitpunkt nach `t` (höchstens `t + horizon_ms`), an dem die Sonnenhöhe `threshold_deg`
-/// kreuzt; Genauigkeit ≤ 1 s.
+/// Nächster Zeitpunkt nach `t` (höchstens `t + horizon_ms`), an dem die Sonnenhöhe (wie [`sun_elevation`])
+/// `threshold_deg` kreuzt; Genauigkeit ≤ 1 s.
 pub fn next_elevation_crossing(
     env: &Env,
     t: i64,

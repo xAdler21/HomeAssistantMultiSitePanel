@@ -227,6 +227,37 @@ fn json_engine_round_trip() {
     );
 }
 
+#[test]
+fn extreme_times_give_results_not_panics() {
+    // `now`, Szenario-Zeiten und Deadlines kommen ungeprüft aus JSON: am Rand von i64 darf nichts überlaufen
+    // (Python-Modul: eine Panik wäre eine Ausnahme mitten im Ereignis, WASM bricht ab).
+    let all = circuit(
+        "alles",
+        vec![
+            node("b", "button", json!({})),
+            node("t", "timer", json!({"mode": "pulse", "duration_s": 600})),
+            node("w", "time_window", json!({})),
+            node("s", "sun", json!({})),
+            light("l"),
+        ],
+        vec![wire("b", "t"), wire("t", "l")],
+    );
+    for now in [i64::MIN, -1, i64::MAX - 1] {
+        let mut e = JsonEngine::new(&env_json()).unwrap();
+        e.load(&json!([all]).to_string(), None, "{}", now).unwrap();
+        e.press("alles", "b", now).unwrap();
+        e.state_changed("sensor.x", Some(r#"{"state":"1"}"#), now)
+            .unwrap();
+        e.advance(now.saturating_add(1)).unwrap();
+        e.advance(i64::MAX).unwrap();
+        e.snapshot().unwrap();
+    }
+    let scenario = json!({"start": i64::MAX - 1000, "end": i64::MAX, "presses": [{"t": i64::MAX - 1000, "node": "b"}]});
+    let steps = simulate(&staircase(), scenario);
+    assert_eq!(steps.last().unwrap()["t"], json!(i64::MAX));
+    assert_eq!(steps.last().unwrap()["nodes"]["l"], false);
+}
+
 fn c_with_button() -> Value {
     circuit(
         "c",

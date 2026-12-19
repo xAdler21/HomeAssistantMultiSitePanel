@@ -14,6 +14,16 @@ pub struct Registry {
     pub floors: Vec<FloorEntry>,
     #[serde(default)]
     pub labels: Vec<LabelEntry>,
+    /// Aktive, nicht vom System erzeugte Benutzer; nur für den Import der Sichtfilter aus 0.4
+    #[serde(default)]
+    pub users: Vec<UserEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UserEntry {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

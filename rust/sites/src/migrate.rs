@@ -1,7 +1,8 @@
 //! Import der Konfiguration aus Version 0.4 (Plan Abschnitt 9). `standorte` → Standorte (Etagen und
-//! Bereiche per ID oder Name → IDs), Benutzer-Sichtfilter → `users`, `versorgung` → Energie-Knoten und
-//! -Kanten (alle `review: true`), `plaene` unverändert; alles andere wird verworfen und gemeldet.
-//! Pfade in den Hinweisen zeigen auf die alte Konfiguration. Das Ergebnis besteht `normalize` ohne Fehler.
+//! Bereiche per ID oder Name → IDs, reservierte IDs umbenannt), Benutzer-Sichtfilter → `users`,
+//! `versorgung` → Energie-Knoten und -Kanten (alle `review: true`, PV als Kind des Zählers), `plaene`
+//! unverändert; alles andere wird verworfen und gemeldet. Pfade in den Hinweisen zeigen auf die alte
+//! Konfiguration. Das Ergebnis besteht `normalize` ohne Fehler.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -10,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{General, Site, SitesConfig};
-use crate::normalize::{is_id, normalize};
+use crate::normalize::{is_id, is_reserved, normalize};
 use crate::registry::Registry;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,7 +90,7 @@ pub fn migrate_v04(old: Value, registry: &Registry) -> MigrateResult {
     let mut issues = Vec::new();
 
     let (mut sites, ids) = migrate_sites(old, registry, &mut issues);
-    migrate_users(old, &ids, &mut sites, &mut issues);
+    migrate_users(old, &ids, registry, &mut sites, &mut issues);
     let energy = migrate_energy(old, &ids, &sites, &mut issues);
     let plans = list(old.get("plaene")).into_iter().cloned().collect();
 
@@ -100,6 +101,10 @@ pub fn migrate_v04(old: Value, registry: &Registry) -> MigrateResult {
             .map_or_else(|| General::default().favorite_label, |l| l.to_lowercase()),
         ..General::default()
     };
+    // „Wichtig“ (neu in 1.0) nutzt das Favoriten-Label, wie bei den Standardwerten
+    for site in &mut sites {
+        site.important_label = Some(general.favorite_label.clone());
+    }
     let mut dropped = BTreeSet::new();
     extra_keys(old, &TOP_KEYS, "", &mut dropped);
     report_dropped(&mut issues, "", dropped);
@@ -155,16 +160,21 @@ fn migrate_sites(
         };
         let fallback = format!("standort_{}", i + 1);
         let old_id = text(s.get("id")).unwrap_or_else(|| fallback.clone());
-        let base = if is_id(&old_id) {
+        let mut base = if is_id(&old_id) {
             old_id.clone()
         } else {
             Some(slug(&old_id))
                 .filter(|x| !x.is_empty())
                 .unwrap_or(fallback)
         };
+        if is_reserved(&base) {
+            base = format!("standort_{base}");
+        }
         let id = unique(base, &mut used);
         if text(s.get("id")).is_some_and(|x| x != id) {
-            let msg = format!("ID „{old_id}“ wird zu „{id}“ (nur a–z, 0–9 und _, eindeutig)");
+            let msg = format!(
+                "ID „{old_id}“ wird zu „{id}“ (nur a–z, 0–9 und _, eindeutig, nicht reserviert)"
+            );
             issues.push(Issue::warning("site_id_changed", format!("{p}.id"), msg));
         }
         let name = text(s.get("name")).unwrap_or_else(|| old_id.clone());
@@ -172,9 +182,6 @@ fn migrate_sites(
             serde_json::from_value(json!({"id": id, "name": name})).expect("Standort");
         if let Some(icon) = text(s.get("icon")) {
             site.icon = icon;
-        }
-        if let Some(title) = text(s.get("bereiche_titel")) {
-            site.areas_title = title;
         }
 
         for (k, f) in list(s.get("etagen")).into_iter().enumerate() {
@@ -226,6 +233,12 @@ fn migrate_sites(
                 }
             }
         }
+        // ohne Titel zeigte 0.4 „Weitere Bereiche“
+        match text(s.get("bereiche_titel")) {
+            Some(title) => site.areas_title = title,
+            None if !site.areas.is_empty() => site.areas_title = "Weitere Bereiche".into(),
+            None => {}
+        }
         if yes(s.get("entwurf")) {
             site.extra.insert("draft".into(), Value::Bool(true));
             let msg = format!(
@@ -242,15 +255,19 @@ fn migrate_sites(
     (sites, ids)
 }
 
-/// Sichtfilter: Regeln mit Standorten tragen die user_id bei diesen Standorten ein.
+/// Sichtfilter. In 0.4 sah ein Benutzer mit Regel nur ihre Standorte, alle anderen sahen alles; in 1.0
+/// hat jeder Standort eine Liste (leer = alle). Mit `registry.users` wird das genau umgerechnet, sonst
+/// stehen nur die Benutzer mit Regel bei ihren Standorten (Hinweis „bitte prüfen“).
 fn migrate_users(
     old: &Map<String, Value>,
     ids: &[(String, String)],
+    registry: &Registry,
     sites: &mut [Site],
     issues: &mut Vec<Issue>,
 ) {
     let mut dropped = BTreeSet::new();
-    let mut any = false;
+    // user_id → Standorte, die er sehen darf; wie in 0.4 gilt die erste passende Regel
+    let mut rules: Vec<(String, Vec<String>)> = Vec::new();
     for (k, u) in list(old.get("benutzer")).into_iter().enumerate() {
         let p = format!("benutzer[{k}]");
         let Some(u) = u.as_object() else { continue };
@@ -268,24 +285,52 @@ fn migrate_users(
             issues.push(Issue::warning("draft", p, msg));
             continue;
         }
-        let Some(user) = text(u.get("id")) else {
+        // wie `_userRule` in 0.4: ID, sonst Name ohne Groß/Klein (das 0.4-Beispiel nutzt nur den Namen)
+        let users: Vec<String> = match text(u.get("id")) {
+            Some(id) => vec![id],
+            None => (registry.users.iter())
+                .filter(|x| {
+                    let name = x.name.as_deref().unwrap_or_default();
+                    !name.is_empty() && name.to_lowercase() == label.to_lowercase()
+                })
+                .map(|x| x.id.clone())
+                .collect(),
+        };
+        if users.is_empty() {
             let msg = format!(
-                "Benutzer „{label}“ ohne ID: Sichtfilter nicht übernommen, bitte im Panel zuordnen"
+                "Benutzer „{label}“ nicht gefunden: Sichtfilter nicht übernommen, bitte im Panel zuordnen"
             );
             issues.push(Issue::warning("user_without_id", p, msg));
             continue;
-        };
-        for (n, r) in refs.into_iter().enumerate() {
-            let Some(id) = site_ref(ids, Some(r), format!("{p}.standorte[{n}]"), issues) else {
-                continue;
-            };
-            if let Some(site) = sites.iter_mut().find(|s| s.id == id) {
-                site.users.push(user.clone());
-                any = true;
+        }
+        let allowed: Vec<String> = (refs.into_iter().enumerate())
+            .filter_map(|(n, r)| site_ref(ids, Some(r), format!("{p}.standorte[{n}]"), issues))
+            .collect();
+        for user in users {
+            if !rules.iter().any(|(x, _)| *x == user) {
+                rules.push((user, allowed.clone()));
             }
         }
     }
-    if any {
+    if !rules.is_empty() {
+        let known: Vec<&str> = registry.users.iter().map(|u| u.id.as_str()).collect();
+        for site in sites.iter_mut() {
+            let sees = |user: &str| {
+                (rules.iter().find(|(x, _)| x == user)).is_none_or(|(_, a)| a.contains(&site.id))
+            };
+            if known.is_empty() {
+                site.users = (rules.iter())
+                    .filter(|(_, a)| a.contains(&site.id))
+                    .map(|(x, _)| x.clone())
+                    .collect();
+            } else if !known.iter().all(|u| sees(u)) {
+                site.users = known
+                    .iter()
+                    .filter(|u| sees(u))
+                    .map(|u| u.to_string())
+                    .collect();
+            }
+        }
         let msg = "Sichtfilter übernommen: Standorte mit Benutzerliste sehen nur diese Benutzer, \
                    Standorte ohne Liste sehen alle. Bitte prüfen";
         issues.push(Issue::warning("users_review", "benutzer", msg));
@@ -340,6 +385,9 @@ fn migrate_energy(
             }
         }
 
+        let solar = text(s.get("solar"));
+        let solar_today = text(s.get("solar_heute"));
+        let pv = medium == "electricity" && (solar.is_some() || solar_today.is_some());
         let netz = text(s.get("netz"));
         let power_invert = netz.is_some() && yes(s.get("netz_umkehren"));
         let mut meter = node(
@@ -349,10 +397,27 @@ fn migrate_energy(
             &name,
             (site_ids.len() == 1).then(|| site_ids[0].as_str()),
         );
+        // `leistung`/`verbrauch_heute` sind in 0.4 der Verbrauch; mit PV zählt darin der Eigenverbrauch mit,
+        // als Zählerwert (PV als Kind, docs/energie.md) stimmte dann weder Fluss noch Bilanz
+        let (power, skip_power) = fallback(netz, text(s.get("leistung")), pv);
+        let (energy_in, skip_in) = fallback(
+            text(s.get("bezug_heute")),
+            text(s.get("verbrauch_heute")),
+            pv,
+        );
+        let skipped: Vec<String> = skip_power.into_iter().chain(skip_in).collect();
+        if !skipped.is_empty() {
+            let msg = format!(
+                "Anschluss „{name}“: {} zählen mit PV den Eigenverbrauch mit und passen nicht zum Zähler: \
+                 nicht übernommen, bitte Netzleistung und Bezug eintragen",
+                skipped.join(", ")
+            );
+            issues.push(Issue::warning("sensor_skipped", p.clone(), msg));
+        }
         meter["sensors"] = sensors(
-            netz.or_else(|| text(s.get("leistung"))),
+            power,
             power_invert,
-            text(s.get("bezug_heute")).or_else(|| text(s.get("verbrauch_heute"))),
+            energy_in,
             text(s.get("einspeisung_heute")),
         );
         let measured = MEASURED_KEYS.iter().any(|k| text(s.get(*k)).is_some());
@@ -380,15 +445,15 @@ fn migrate_energy(
         let site = meter["site"].as_str().map(str::to_string);
         nodes.push(Value::Object(meter));
 
-        let solar = text(s.get("solar"));
-        let solar_today = text(s.get("solar_heute"));
-        if medium == "electricity" && (solar.is_some() || solar_today.is_some()) {
+        if pv {
+            // hinter dem Zähler, Erzeugung positiv gemeldet → umkehren (Einspeisung negativ)
             let pv = unique(format!("{id}_pv"), &mut used);
             let mut n = node(&pv, medium, "pv", &format!("PV · {name}"), site.as_deref());
-            n["sensors"] = sensors(solar, false, None, solar_today);
+            let invert = solar.is_some();
+            n["sensors"] = sensors(solar, invert, None, solar_today);
             n["measurement"] = json!("full");
             nodes.push(Value::Object(n));
-            edges.push(json!({"from": pv, "to": id}));
+            edges.push(json!({"from": id, "to": pv}));
         }
 
         // Gebäude aus `versorgt`, dazu je Standort ohne eigenes Gebäude ein Knoten
@@ -441,6 +506,19 @@ fn migrate_energy(
     }
     report_dropped(issues, "versorgung", dropped);
     json!({"nodes": nodes, "edges": edges, "heating_systems": []})
+}
+
+/// Erster Sensor, sonst der Ersatz – außer bei PV (`skip`): dann bleibt der Ersatz weg und wird gemeldet.
+fn fallback(
+    first: Option<String>,
+    other: Option<String>,
+    skip: bool,
+) -> (Option<String>, Option<String>) {
+    match first {
+        Some(f) => (Some(f), None),
+        None if skip => (None, other),
+        None => (other, None),
+    }
 }
 
 fn medium(art: &str) -> Option<&'static str> {

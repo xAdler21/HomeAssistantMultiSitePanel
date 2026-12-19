@@ -21,7 +21,7 @@ from .const import (
     STORE_VERSION,
 )
 from .corecall import CoreError, call
-from .registry import registry_snapshot
+from .registry import async_registry_with_users
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ async def _async_import_v04(hass: HomeAssistant, core: ModuleType) -> dict[str, 
     if not old or not isinstance(old.get("config"), dict):
         return None
     try:
-        result: dict[str, Any] = call(core.migrate_v04, old["config"], registry_snapshot(hass))
+        result: dict[str, Any] = call(core.migrate_v04, old["config"], await async_registry_with_users(hass))
     except CoreError as err:
         _LOGGER.error("Konfiguration aus 0.4 nicht übernommen: %s", err.message)
         return None

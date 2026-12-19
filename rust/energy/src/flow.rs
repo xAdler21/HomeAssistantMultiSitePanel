@@ -9,6 +9,13 @@ use crate::model::{EnergyConfig, Measurement};
 
 /// Ab dieser Abweichung (Anteil der Elternleistung) erscheint der Rest auch, wenn alle Kinder gemessen sind.
 pub const REST_THRESHOLD: f64 = 0.01;
+/// Mindestabweichung in W, darunter ist der Rest Messrauschen (auch bei Elternleistung nahe 0).
+pub const REST_MIN_W: f64 = 5.0;
+
+/// Ist der Rest mehr als Messrauschen? |Rest| > max(1 % der Eltern, Mindestschwelle).
+pub(crate) fn notable(rest: f64, parent: f64, min: f64) -> bool {
+    rest.abs() > (REST_THRESHOLD * parent.abs()).max(min)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Flow {
@@ -123,7 +130,7 @@ pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: 
                 return None;
             }
             let rest = parent - kids.iter().flatten().sum::<f64>();
-            (kids.contains(&None) || rest.abs() > REST_THRESHOLD * parent.abs()).then(|| Rest {
+            (kids.contains(&None) || notable(rest, parent, REST_MIN_W)).then(|| Rest {
                 parent: sub.nodes[v].id.clone(),
                 power: rest,
             })
@@ -245,7 +252,7 @@ mod tests {
             "edges": [{"from": "a", "to": "b"}, {"from": "a", "to": "c"}]
         }))
         .unwrap();
-        let f = Filter::default();
+        let f = electricity();
         // 1000 − 600 − 395 = 5 W = 0,5 % → kein Rest
         let r = flow(&cfg, &values(json!({"a": 1000, "b": 600, "c": 395})), &f);
         assert!(r.rest.is_empty());
@@ -257,6 +264,20 @@ mod tests {
             [Rest {
                 parent: "a".into(),
                 power: 20.0
+            }]
+        );
+        // Mindestschwelle 5 W: Eltern 0 W, Kind −0,5 W (Rauschen um 0) → kein Rest
+        let r = flow(&cfg, &values(json!({"a": 0, "b": -0.5, "c": 0})), &f);
+        assert!(r.rest.is_empty(), "{:?}", r.rest);
+        // 4 W über 1 % von 100 W, aber unter 5 W → kein Rest; 6 W → Rest
+        let r = flow(&cfg, &values(json!({"a": 100, "b": 50, "c": 46})), &f);
+        assert!(r.rest.is_empty(), "{:?}", r.rest);
+        let r = flow(&cfg, &values(json!({"a": 100, "b": 50, "c": 44})), &f);
+        assert_eq!(
+            r.rest,
+            [Rest {
+                parent: "a".into(),
+                power: 6.0
             }]
         );
     }
@@ -275,7 +296,7 @@ mod tests {
         let r = flow(
             &cfg,
             &values(json!({"z1": 100, "z2": 50, "halle": 150})),
-            &Filter::default(),
+            &electricity(),
         );
         assert!(r.edges.iter().all(|e| e.power.is_none()));
         assert_eq!(r.rest.len(), 2);

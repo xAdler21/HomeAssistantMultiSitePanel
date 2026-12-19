@@ -58,3 +58,13 @@ def registry_snapshot(hass: HomeAssistant) -> dict[str, Any]:
             for label in lr.async_get(hass).async_list_labels()
         ],
     }
+
+
+async def async_registry_with_users(hass: HomeAssistant) -> dict[str, Any]:
+    """Register plus aktive, echte Benutzer; nur `migrate_v04` braucht `users` (Benutzerfilter aus 0.4)."""
+    users = [
+        {"id": u.id, "name": u.name}
+        for u in await hass.auth.async_get_users()
+        if u.is_active and not u.system_generated
+    ]
+    return {**registry_snapshot(hass), "users": users}

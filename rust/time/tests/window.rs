@@ -2,7 +2,7 @@
 //! Erwartete Zeiten stehen mit festem UTC-Versatz da, damit sie nicht von der geprüften Umrechnung abhängen.
 
 use jiff::civil::date;
-use msp_time::SunEvent::{Dusk, Sunrise, Sunset};
+use msp_time::SunEvent::{Dawn, Dusk, Sunrise, Sunset};
 use msp_time::{
     Env, Interval, SunEvent, TimePoint, TimeWindow, all_weekdays, api, sun_event, validate_env,
     validate_window, window_is_on, window_next_change, window_preview,
@@ -201,24 +201,93 @@ fn sunset_with_offset_until_fixed_time() {
 }
 
 #[test]
-fn sunset_after_end_runs_over_midnight() {
-    // Festlegung „Ende ≤ Start ⇒ Folgetag“ gilt auch, wenn die Sonne das Ende überholt: im Juni geht die
-    // Sonne um 21:21 unter, das Fenster Sonnenuntergang–21:00 läuft bis 21:00 am nächsten Tag.
+fn sun_overtaking_a_fixed_end_gives_no_window() {
+    // Typ „gleicher Tag“ (am 20. März Untergang 18:2x vor 21:00). Im Juni geht die Sonne um 21:21 unter:
+    // kein Fenster an dem Tag, nicht fast 24 h (Außenlicht den ganzen Tag an).
     let e = env();
     let w = every_day(sun(Sunset, 0), time("21:00"));
-    let sunset = sun_event(&e, date(2026, 6, 21), Sunset).unwrap();
+    let june = ms("2026-06-21T00:00:00+02:00");
+    assert!(sun_event(&e, date(2026, 6, 21), Sunset).unwrap() > ms("2026-06-21T21:00:00+02:00"));
+    assert!(window_preview(&w, &e, june, 7).is_empty());
+    assert!(!window_is_on(&w, &e, ms("2026-06-21T21:30:00+02:00")));
+    assert!(!window_is_on(&w, &e, ms("2026-06-22T12:00:00+02:00")));
+    assert_eq!(window_next_change(&w, &e, june), None);
+    // Im Dezember (Untergang 16:45) bis 21:00 am selben Tag.
+    let sunset = sun_event(&e, date(2026, 12, 21), Sunset).unwrap();
     assert_eq!(
-        window_preview(&w, &e, sunset, 1)[0],
-        Interval {
+        window_preview(&w, &e, ms("2026-12-21T12:00:00+01:00"), 1),
+        vec![Interval {
             on: sunset,
-            off: ms("2026-06-22T21:00:00+02:00")
-        }
+            off: ms("2026-12-21T21:00:00+01:00")
+        }]
     );
-    // Im Winter (Untergang 16:45) endet es am selben Tag.
+}
+
+#[test]
+fn sunrise_until_fixed_time_only_when_the_sun_is_earlier() {
+    // Erfundener Ort weiter im Norden: Sonnenaufgang am 15. Januar 08:10, im Mai gegen 05:00.
+    let north = Env {
+        time_zone: "Europe/Berlin".into(),
+        latitude: 52.5,
+        longitude: 13.4,
+        elevation: 0.0,
+    };
+    let w = every_day(sun(Sunrise, 0), time("08:00"));
+    let jan = sun_event(&north, date(2026, 1, 15), Sunrise).unwrap();
+    assert!(jan > ms("2026-01-15T08:00:00+01:00"));
+    assert!(window_preview(&w, &north, ms("2026-01-15T00:00:00+01:00"), 1).is_empty());
+    assert!(!window_is_on(&w, &north, ms("2026-01-15T09:00:00+01:00")));
+    let may = sun_event(&north, date(2026, 5, 15), Sunrise).unwrap();
     assert_eq!(
-        window_preview(&w, &e, ms("2026-12-21T12:00:00+01:00"), 1)[0].off,
-        ms("2026-12-21T21:00:00+01:00")
+        window_preview(&w, &north, ms("2026-05-15T00:00:00+02:00"), 1),
+        vec![Interval {
+            on: may,
+            off: ms("2026-05-15T08:00:00+02:00")
+        }]
     );
+}
+
+#[test]
+fn sunset_to_sunrise_runs_over_midnight_all_year() {
+    let e = env();
+    let w = every_day(sun(Sunset, 0), sun(Sunrise, 0));
+    let p = window_preview(&w, &e, ms("2026-01-01T00:00:00+01:00"), 365);
+    assert_eq!(
+        p.len(),
+        366,
+        "auch das Fenster vom 31.12.2025 reicht hinein"
+    );
+    for (k, i) in p.iter().enumerate() {
+        let d = date(2025, 12, 31)
+            .checked_add(jiff::Span::new().days(k as i64))
+            .unwrap();
+        assert_eq!(i.on, sun_event(&e, d, Sunset).unwrap(), "{d}");
+        assert_eq!(
+            i.off,
+            sun_event(&e, d.tomorrow().unwrap(), Sunrise).unwrap(),
+            "{d}"
+        );
+    }
+}
+
+#[test]
+fn sunset_with_offset_until_after_midnight() {
+    // Sonnenuntergang + 30 min bis 01:00: über Mitternacht, im Juni wie im Dezember.
+    let e = env();
+    let w = every_day(sun(Sunset, 30), time("01:00"));
+    for (d, next_day_one) in [
+        (date(2026, 6, 21), "2026-06-22T01:00:00+02:00"),
+        (date(2026, 12, 21), "2026-12-22T01:00:00+01:00"),
+    ] {
+        let on = sun_event(&e, d, Sunset).unwrap() + 30 * 60_000;
+        assert_eq!(
+            window_preview(&w, &e, on, 1)[0],
+            Interval {
+                on,
+                off: ms(next_day_one)
+            }
+        );
+    }
 }
 
 #[test]
@@ -280,15 +349,54 @@ fn polar_day_and_night() {
     let w = every_day(sun(Sunset, 0), time("23:00"));
     assert!(window_preview(&w, &s, june, 3).is_empty());
     assert_eq!(window_next_change(&w, &s, june), None);
-    // Kein Sonnenaufgang → das Fenster endet um 24:00 des Starttags.
+    // Über Mitternacht (am 20. März Aufgang vor 20:00), kein Sonnenaufgang → Ende um 24:00 des Starttags.
     let w = every_day(time("20:00"), sun(Sunrise, 0));
     assert_eq!(
         window_preview(&w, &s, june, 1),
         vec![iv("2026-06-20T20:00:00+02:00", "2026-06-21T00:00:00+02:00")]
     );
+    // Gleicher Tag (am 20. März Untergang nach 10:00), kein Sonnenuntergang → kein Fenster.
+    let w = every_day(time("10:00"), sun(Sunset, 0));
+    assert!(window_preview(&w, &s, june, 3).is_empty());
+    assert!(!window_is_on(&w, &s, ms("2026-06-21T12:00:00+02:00")));
+    // Sonnenuntergang bis -aufgang: weder im Polartag noch in der Polarnacht ein Start.
+    let w = every_day(sun(Sunset, 0), sun(Sunrise, 0));
+    let december = ms("2026-12-20T00:00:00+01:00");
+    for from in [june, december] {
+        assert!(window_preview(&w, &s, from, 3).is_empty());
+        assert_eq!(window_next_change(&w, &s, from), None);
+    }
     // Polarnacht: keine bürgerliche Dämmerung → kein Start.
     let w = every_day(sun(Dusk, 0), time("23:00"));
-    assert!(window_preview(&w, &s, ms("2026-12-20T00:00:00+01:00"), 3).is_empty());
+    assert!(window_preview(&w, &s, december, 3).is_empty());
+    // Kurz vor dem Polartag geht die Sonne nach 23:00 unter → an diesen Tagen kein Fenster.
+    let w = every_day(sun(Sunset, 0), time("23:00"));
+    let sunset = sun_event(&s, date(2026, 4, 15), Sunset).unwrap();
+    assert!(sunset > ms("2026-04-15T23:00:00+02:00"), "{sunset}");
+    assert!(window_preview(&w, &s, ms("2026-04-15T00:00:00+02:00"), 1).is_empty());
+}
+
+/// `window_is_on` und `window_next_change` stimmen an vielen Zeitpunkten mit `window_preview` überein.
+fn assert_agree(w: &TimeWindow, e: &Env, from: i64) {
+    let p = window_preview(w, e, from, 18);
+    let on_in_preview = |t: i64| p.iter().any(|i| i.on <= t && t < i.off);
+    let mut t = from;
+    while t < from + 9 * DAY {
+        let on = window_is_on(w, e, t);
+        assert_eq!(on, on_in_preview(t), "{w:?} {t}");
+        let expected = p
+            .iter()
+            .flat_map(|i| [i.on, i.off])
+            .filter(|b| t < *b && *b <= t + 8 * DAY)
+            .find(|b| on_in_preview(*b) != on);
+        let c = window_next_change(w, e, t);
+        assert_eq!(c, expected, "{w:?} {t}");
+        if let Some(c) = c {
+            assert_ne!(window_is_on(w, e, c), on, "{w:?} {t} → {c}");
+            assert_eq!(window_is_on(w, e, c - 1), on, "{w:?} {t} → {c}");
+        }
+        t += 37 * 60_000;
+    }
 }
 
 #[test]
@@ -300,23 +408,39 @@ fn is_on_next_change_and_preview_agree() {
         every_day(sun(Dusk, 10), time("23:00")),
         win(sun(Sunrise, -30), sun(Sunset, 30), &[5, 6]),
         every_day(time("23:00"), sun(Sunrise, 0)),
+        every_day(sun(Sunset, 0), time("21:00")),
+        every_day(sun(Sunset, 0), sun(Sunrise, 0)),
+        every_day(sun(Sunset, 30), time("01:00")),
     ];
     for from in [
         ms("2026-03-25T00:00:00+01:00"),
+        ms("2026-05-10T00:00:00+02:00"),
         ms("2026-10-21T00:00:00+02:00"),
     ] {
         for w in &windows {
-            let p = window_preview(w, &e, from, 10);
-            let mut t = from;
-            while t < from + 9 * DAY {
-                let on = window_is_on(w, &e, t);
-                assert_eq!(on, p.iter().any(|i| i.on <= t && t < i.off), "{w:?} {t}");
-                let c = window_next_change(w, &e, t).unwrap();
-                assert!(c > t && c <= t + 8 * DAY);
-                assert_ne!(window_is_on(w, &e, c), on, "{w:?} {t} → {c}");
-                assert_eq!(window_is_on(w, &e, c - 1), on, "{w:?} {t} → {c}");
-                t += 17 * 60_000;
-            }
+            assert_agree(w, &e, from);
+        }
+    }
+}
+
+#[test]
+fn is_on_next_change_and_preview_agree_at_polar_day_and_night() {
+    let s = svalbard();
+    let windows = [
+        every_day(sun(Sunset, 0), time("23:00")),
+        every_day(time("20:00"), sun(Sunrise, 0)),
+        every_day(time("10:00"), sun(Sunset, 0)),
+        every_day(sun(Sunset, 0), sun(Sunrise, 0)),
+        every_day(sun(Dusk, 0), sun(Dawn, 0)),
+    ];
+    for from in [
+        ms("2026-04-12T00:00:00+02:00"), // Übergang in den Polartag
+        ms("2026-06-20T00:00:00+02:00"),
+        ms("2026-11-08T00:00:00+01:00"), // Übergang in die Polarnacht
+        ms("2026-12-20T00:00:00+01:00"),
+    ] {
+        for w in &windows {
+            assert_agree(w, &s, from);
         }
     }
 }
@@ -407,4 +531,11 @@ fn api_time_window_preview() {
         "invalid_env"
     );
     assert_eq!(code(config, env, 367), "invalid_days");
+    // Zeiten außerhalb des Kalenders: leer statt Überlauf
+    for from in [i64::MIN, i64::MAX] {
+        assert_eq!(
+            api::time_window_preview(config, env, from, 366).unwrap(),
+            "[]"
+        );
+    }
 }

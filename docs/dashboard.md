@@ -8,12 +8,15 @@ und gibt das Ergebnis unverändert an HA zurück. Geprüft gegen das HA-Frontend
 ## Eingabe
 
 ```jsonc
-// StrategyInput (alle Felder optional)
+// StrategyInput (alle Felder optional: weglassen; null nur bei energy und language, sonst Fehler bad_json)
 { "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": false},
   "options": {"navbar": false, "energy": true},
   "energy": EnergyConfig | null,   // Plan 7.1; gelesen werden nur nodes[].medium, nodes[].sensors, heating_systems[].id
   "language": "de" | "en" }        // Überschriften; "en…" → Englisch, alles andere → Deutsch (Standard)
 ```
+
+`config` muss normalisiert sein (`sites_normalize`, so liegt sie im Store): Die Strategie prüft IDs nicht
+noch einmal.
 
 Die Ausgabe hängt vom Benutzer ab (Admin-Hinweise), das Frontend erzeugt sie darum pro Benutzer.
 
@@ -25,7 +28,7 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
 |---|---|
 | `start` | Kopf: `markdown` „Hallo {{ user }}“. Sektionen: Wetter (nur mit `general.weather`), Standorte (`multisite-site-card` je Standort), Favoriten (Label `general.favorite_label`), Hinweise |
 | `orte` | alle `multisite-site-card` |
-| `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
+| `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich (`extra_areas`: ohne die Bereiche der eigenen Etagen) einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
 | `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |
 | `strom` | nur wenn `energy` Knoten mit `medium: electricity` hat: Flusskarte, Bilanzkarte, Verläufe |
 | `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe |
@@ -36,8 +39,9 @@ Sektion, ein leerer Standort-View bleibt bestehen.
 ## Gerätelisten (verbindlich)
 
 - Domains aus `general.domains`, deren Reihenfolge ist die Sortierung, danach der Name (`registry.entities[].name`,
-  sonst der Teil der Entitäts-ID nach dem Punkt) ohne Groß/Klein. Verglichen wird nach Unicode-Codepunkten,
-  Umlaute stehen also hinter z.
+  leer oder fehlend: der Teil der Entitäts-ID nach dem Punkt) wie im Deutschen: ohne Groß/Klein, ä/ö/ü wie
+  a/o/u, ß wie ss (Apfel, Äpfelbaum, Öl, Zaun). Bei Gleichstand entscheidet der Originaltext (nach
+  Codepunkten), dann die Entitäts-ID. Andere Akzente (é, å …) werden nicht gefaltet. Gilt auch für die Hinweise.
 - Ausgeschlossen: `hidden`, `disabled`, `entity_category` `config`/`diagnostic`, Label `general.hide_label` **an
   der Entität** (ein Label am Bereich oder Gerät blendet nichts aus).
 - Bereich über `Registry::entity_area` (Entität, sonst Gerät, sonst übergeordnetes Gerät über
@@ -139,8 +143,10 @@ cards:
   des aktuellen Pfads, die Navigation läuft über HAs `navigate()`. Ein `options.dashboard_path` ist darum
   nicht nötig.
 - Ob die Karte installiert ist, weiß der Rust-Kern nicht. Plan 5.2 („nur wenn installiert“) setzt darum das
-  Frontend um, indem es `options.navbar` nur bei `customElements.get("navbar-card")` auf `true` setzt. Die
-  HA-Tabs bleiben sichtbar; ausblenden lassen sie sich nur per Theme (Doku „Dashboard tweaks“).
+  Frontend um: `options.navbar` ist `true`, wenn `navbar-card` definiert ist oder als Dashboard-Ressource
+  (`lovelace/resources`, URL enthält `navbar-card`) eingetragen ist; dann wartet die Strategie bis zu 5 s auf
+  die Definition, weil HA Ressourcen lädt, ohne darauf zu warten. Die HA-Tabs bleiben sichtbar; ausblenden
+  lassen sie sich nur per Theme (Doku „Dashboard tweaks“).
 
 ## Festlegungen (nicht im Vertrag)
 
@@ -148,7 +154,60 @@ cards:
   (Plan 5.2) statt einer Sektion je Bereich.
 - „Wichtig“ nur im Modus `floors` (wie Plan 5.2), Labels gelten nur direkt an der Entität.
 - Views ohne Icon, damit die HA-Tabs die Namen zeigen.
-- Kein View-Pfad-Schutz: Ein Standort mit der ID `start`, `orte`, `strom` oder `waerme` würde mit dem
-  gleichnamigen View kollidieren.
+- Reservierte Standort-IDs (`msp_sites::normalize::is_reserved`, Fehler `reserved_id`): `start`, `orte`,
+  `strom`, `waerme` (Pfade der festen Views) und reine Ziffern, denn `hui-root.ts` wählt einen View auch
+  über seine Nummer (`views[i].path === pfad || i === Number(pfad)`, erster Treffer). `migrate_v04` benennt
+  solche IDs in `standort_<id>` um. Subviews `<site>-<floor>` können nicht kollidieren, weil Standort-IDs
+  kein `-` enthalten.
 - `general.outdoor_temperature` und `sites[].energy_node` nutzt die Strategie nicht; die Karten lesen sie selbst
   aus der Konfiguration.
+
+## Frontend
+
+**Strategie-Optionen** (im Dashboard, Editor unter „Dashboard bearbeiten“):
+
+```yaml
+strategy:
+  type: custom:multisite
+  navbar: false   # Standard: navbar-card einfügen, wenn installiert
+  energy: false   # Standard: Views strom/waerme, wenn die Topologie passende Knoten hat
+```
+
+`dashboard_path` gibt es nicht (Routen und Karten navigieren relativ, siehe oben).
+
+**Ablauf von `generate(config, hass)`** (`src/strategy/generate.ts`): `config/subscribe` einmal abonnieren und
+nach der ersten Nachricht beenden, parallel WASM laden und navbar-card erkennen; `StrategyInput` aus
+`hass.entities/devices/areas/floors` (Name = `hass.formatEntityName`, sonst Registername), `hass.user` und
+`hass.locale.language` bauen (`src/strategy/input.ts`), `strategy_generate` aufrufen. Jeder Fehler ergibt
+ein Dashboard mit einem View und einer Markdown-Karte, die ihn erklärt. Neu erzeugt wird, wenn sich die
+Register ändern (HA-Standard `registryDependencies`); nach dem Speichern der Standorte beim nächsten Öffnen
+des Dashboards.
+
+**Lazy Loading (Entscheidung):** `multisite.js` wird auf jeder HA-Seite geladen und registriert darum nur
+schlanke Hüllen ohne Lit und ohne WASM (`src/strategy/shell.ts`, `src/cards/shell.ts`). HA nutzt von der
+Strategie nur die statischen Methoden des registrierten Elements; `generate` und `getConfigElement` laden
+erst dann per `import()` ihren Chunk. Eine Karte muss dagegen sofort ein echtes Element sein (`setConfig`,
+`getCardSize`, `getGridOptions` synchron): Die Hülle merkt sich `hass`, `config` und `preview`, lädt beim
+ersten `connectedCallback` den Chunk `src/cards/cards.ts` (Lit, Inhalt, Editor) und hängt das eigentliche
+Element (`multisite-site-card-content` bzw. `-floor-card-content`) in ihr Shadow DOM. „Lazy definition“
+(Element erst später definieren) scheidet aus, weil HA ein unbekanntes Element sofort als Fehlerkarte zeigt.
+Der WASM-Kern lädt erst, wenn die Strategie erzeugt oder eine Standort-Kachel bzw. der Editor
+`sites_resolve` braucht. Größe (Dezember 2026, minifiziert): `multisite.js` 2,2 KB plus ein statischer Chunk
+mit den Texten 3,6 KB (zusammen 2,3 KB gzip); Lit 15 KB, Karten 10 KB, Strategie 2 KB erst bei Bedarf.
+
+**Karten:**
+
+- `multisite-site-card {site, view?}`: Bild (`sites[].image` als URL, Hintergrund mit Verlauf) oder Icon, Name,
+  „n Lichter an“ (Domain `light`, Zustand `on`, in den Bereichen aus `sites_resolve`, Bereich der Entität wie
+  `Registry::entity_area`, ohne versteckte, `entity_category` und `hide_label`), Leistung des `energy_node`
+  (Sensor `power`, `power_invert` beachtet, formatiert mit `hass.formatEntityState`), Warnsymbol mit den Namen
+  bei Schlössern nicht verriegelt und Türen/Toren/Fenstern offen (`binary_sensor`/`cover` mit `device_class`
+  `door`, `garage_door`, `opening`, `window`, `garage`, `gate`; Rollos zählen nicht).
+- `multisite-floor-card {site, floor, view?}`: Name und Icon der Etage, Räume (Bereiche mit dieser `floor_id`),
+  Geräte (Domains aus `general.domains`, dieselben Ausschlüsse) und wie viele davon an sind.
+- Antippen: `history.pushState` auf `/<erster Pfadteil>/<view>` und `location-changed` wie HAs `navigate()`;
+  ohne `view` gilt `<site>` bzw. `<site>-<floor>`.
+- Beide: halbe Breite und zwei Zeilen im sections-View (`getGridOptions`), `getCardSize` 2, Editor mit Auswahl
+  Standort/Etage und optionalem Pfad, `getStubConfig` mit dem ersten Standort bzw. der ersten Etage, Einträge in
+  `window.customCards` mit Vorschau. Die Konfiguration der Integration teilen sich alle Karten über ein
+  gemeinsames Abo je Verbindung (`src/cards/config.ts`).

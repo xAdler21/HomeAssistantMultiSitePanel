@@ -46,7 +46,8 @@ export! {
 }
 
 /// Laufende Automaton-Engine (eine für alle Schaltpläne); Methoden wie `msp_automaton::api::JsonEngine`.
-#[pyclass(unsendable)]
+// Send + Sync: HA darf die Engine in einem anderen Thread freigeben (z. B. Garbage Collector im Executor)
+#[pyclass]
 struct Engine(msp_automaton::api::JsonEngine);
 
 #[pymethods]

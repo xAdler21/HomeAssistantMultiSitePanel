@@ -201,10 +201,8 @@ fn find_cycle(nodes: &[Node], edges: &[crate::model::Edge]) -> Option<Vec<String
     let mut path = vec![(0..nodes.len()).find(|&v| !done[v])?];
     loop {
         let last = path[path.len() - 1];
-        let prev = *parents[last]
-            .iter()
-            .find(|&&p| !done[p])
-            .expect("Vorgänger im Zyklus");
+        // Jeder übrige Knoten hat einen übrigen Vorgänger, `None` kommt also nicht vor.
+        let prev = *parents[last].iter().find(|&&p| !done[p])?;
         if let Some(k) = path.iter().position(|&v| v == prev) {
             let mut cycle: Vec<String> = path[k..]
                 .iter()

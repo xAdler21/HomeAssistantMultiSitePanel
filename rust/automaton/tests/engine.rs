@@ -278,11 +278,21 @@ fn button_pulses_on_state_change_but_not_from_or_to_unavailable() {
         ("unavailable", 20),
         ("2026-12-16T10:01:00.000+00:00", 21),
         ("unknown", 22),
-        ("2026-12-16T10:02:00.000+00:00", 23),
     ] {
         let out = e.state_changed("event.taster_hof", st(s), t * S);
         assert!(out.actions.is_empty(), "kein Impuls bei {s}");
     }
+    // von unknown auf einen Zeitstempel ist bei event-Entitäten ein Druck (siehe unten)
+    let out = e.state_changed(
+        "event.taster_hof",
+        st("2026-12-16T10:02:00.000+00:00"),
+        23 * S,
+    );
+    assert_eq!(
+        services(&out),
+        [("homeassistant.turn_on".to_string(), true)]
+    );
+    e.advance(25 * S);
     // nur Attribute geändert: kein Zustandswechsel
     let out = e.state_changed(
         "event.taster_hof",
@@ -290,6 +300,76 @@ fn button_pulses_on_state_change_but_not_from_or_to_unavailable() {
         30 * S,
     );
     assert!(out.actions.is_empty());
+}
+
+#[test]
+fn button_first_press_from_unknown_counts_only_for_press_domains() {
+    // event, button und input_button stehen vor dem ersten Druck auf unknown, danach auf dessen Zeitstempel.
+    for (entity, first_press) in [
+        ("event.taster_hof", true),
+        ("button.klingel", true),
+        ("input_button.tor_auf", true),
+        ("sensor.zaehler", false),
+    ] {
+        let c = circuit(
+            "c",
+            vec![
+                node("b", "button", json!({"entity_id": entity})),
+                light("l"),
+            ],
+            vec![wire("b", "l")],
+        );
+        let (mut e, _) = start(c, states(&[(entity, "unknown")]), 0);
+        let out = e.state_changed(entity, st("2026-12-16T10:00:00.000+00:00"), S);
+        assert_eq!(!out.actions.is_empty(), first_press, "{entity}");
+        e.advance(3 * S);
+        // ein Wechsel zwischen zwei Werten zählt bei jeder Domain
+        let out = e.state_changed(entity, st("2026-12-16T10:00:09.000+00:00"), 4 * S);
+        assert_eq!(
+            services(&out),
+            [("homeassistant.turn_on".to_string(), true)],
+            "{entity}"
+        );
+        e.advance(6 * S);
+        // zu unknown oder unavailable und von unavailable zurück: kein Druck
+        for (s, t) in [
+            ("unknown", 7),
+            ("unavailable", 8),
+            ("2026-12-16T10:00:20.000+00:00", 9),
+        ] {
+            let out = e.state_changed(entity, st(s), t * S);
+            assert!(out.actions.is_empty(), "{entity}: kein Impuls bei {s}");
+        }
+    }
+}
+
+#[test]
+fn zero_pulse_duration_still_gives_a_visible_pulse() {
+    // Älter gespeichert, nicht normalisiert: 0 s gälten nur innerhalb eines Durchgangs, darum mindestens 0,1 s.
+    let c = circuit(
+        "c",
+        vec![node("b", "button", json!({"duration_s": 0})), light("l")],
+        vec![wire("b", "l")],
+    );
+    let (mut e, _) = start(c, states(&[]), 0);
+    let out = e.press("c", "b", S).unwrap();
+    assert_eq!(
+        services(&out),
+        [("homeassistant.turn_on".to_string(), true)]
+    );
+    assert_eq!(out.next_wakeup, Some(S + 100));
+
+    let mut e = chain("timer", json!({"mode": "pulse", "duration_s": 0}));
+    let out = set_a(&mut e, "on", S);
+    assert_eq!(
+        services(&out),
+        [("homeassistant.turn_on".to_string(), true)]
+    );
+    assert_eq!(out.next_wakeup, Some(S + 100));
+    assert_eq!(
+        services(&e.advance(S + 100)),
+        [("homeassistant.turn_off".to_string(), false)]
+    );
 }
 
 #[test]
@@ -1099,6 +1179,78 @@ fn snapshot_of_unloadable_circuit_is_kept() {
         snap,
         "Zustand geht nicht verloren"
     );
+}
+
+/// Heizung: an unter `threshold` °C, aus ab `threshold` + 1 °C.
+fn heating(threshold: f64) -> Value {
+    circuit(
+        "heizung",
+        vec![
+            node(
+                "kalt",
+                "entity",
+                json!({"entity_id": "sensor.temperatur", "mode": "below", "threshold": threshold, "hysteresis": 1}),
+            ),
+            light("l"),
+        ],
+        vec![wire("kalt", "l")],
+    )
+}
+
+/// Heizung bei 20,5 °C: aufgeheizt von 19,5 °C, also an (im Band 20 … 21).
+fn heating_in_band() -> Engine {
+    let (mut e, _) = start(heating(20.0), states(&[("sensor.temperatur", "19.5")]), 0);
+    e.state_changed("sensor.temperatur", st("20.5"), S);
+    assert!(value(&e, "heizung", "kalt"));
+    e
+}
+
+#[test]
+fn snapshot_keeps_the_hysteresis_value_over_a_restart() {
+    let snap = serde_json::to_value(heating_in_band().snapshot()).unwrap();
+    assert_eq!(
+        snap["circuits"]["heizung"]["kalt"],
+        json!({"type": "entity", "value": true})
+    );
+    let restart = |temperature: &str| {
+        let mut e = Engine::new(env()).unwrap();
+        let out = e.load(
+            vec![heating(20.0)],
+            Some(snap.clone()),
+            states(&[("sensor.temperatur", temperature)]),
+            10 * S,
+        );
+        assert!(out.actions.is_empty(), "on_start none");
+        value(&e, "heizung", "l")
+    };
+    assert!(restart("20.5"), "im Band: die Heizung bleibt an");
+    assert!(!restart("21"), "außerhalb des Bands zählt der Messwert");
+    assert!(
+        restart("unavailable"),
+        "keep: der gespeicherte Wert ist der letzte Wert"
+    );
+
+    // Alter Snapshot (ohne Eintrag für die Entität): im Band aus wie beim ersten Start.
+    let mut e = Engine::new(env()).unwrap();
+    let out = e.load(
+        vec![heating(20.0)],
+        Some(json!({"version": 1, "circuits": {"heizung": {}}})),
+        states(&[("sensor.temperatur", "20.5")]),
+        10 * S,
+    );
+    assert!(out.errors.is_empty() && !value(&e, "heizung", "kalt"));
+}
+
+#[test]
+fn upsert_keeps_the_hysteresis_value_only_with_the_same_config() {
+    let mut e = heating_in_band();
+    let out = e.upsert(typed(&heating(20.0)), states(&[]), 2 * S);
+    assert!(value(&e, "heizung", "kalt"), "gleiche Konfiguration");
+    assert!(out.actions.is_empty());
+    // Schwelle 20,2: 20,5 liegt im neuen Band (20,2 … 21,2), neu gerechnet wie beim ersten Start → aus
+    let out = e.upsert(typed(&heating(20.2)), states(&[]), 3 * S);
+    assert!(!value(&e, "heizung", "kalt"));
+    assert_eq!(out.changes, vec![change("heizung", "l", false)]);
 }
 
 #[test]

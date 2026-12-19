@@ -1,0 +1,83 @@
+// Lokale Vorschau ohne Home Assistant: bündelt Panels, Karten, Strategie und dev/ mit esbuild-wasm im Speicher
+// (nichts wird geschrieben) und liefert /dev/*.html sowie /multisite_panel/dist/* aus. Jede HTML-Seite baut neu.
+// Aufruf in frontend/: npm run dev  oder  node dev/server.mjs --port 8765. src/wasm/pkg muss gebaut sein.
+/* global process, console, URL */
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join, normalize, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild-wasm";
+import { bundleOptions } from "../build.mjs";
+
+const DEV = fileURLToPath(new URL(".", import.meta.url));
+const DIST = "/multisite_panel/dist";
+const OUT = join(DEV, ".out"); // nur als Bezug für die Pfade im Speicher, wird nie geschrieben
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".map": "application/json",
+  ".css": "text/css; charset=utf-8", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png",
+};
+const portArg = process.argv.indexOf("--port");
+const port = portArg > 0 ? Number(process.argv[portArg + 1]) : 8765;
+
+const ctx = await esbuild.context({
+  ...bundleOptions(OUT, { "dev/main": "dev/main.ts" }),
+  write: false,
+  minify: false,
+  sourcemap: "linked",
+  logLevel: "silent",
+});
+
+let latest; // { files: Map<Pfad, Uint8Array> } oder { error: string }
+let previous = new Map(); // Dateien des vorigen Builds, falls eine offene Seite noch alte Chunks nachlädt
+let pending;
+const rebuild = () =>
+  (pending ??= ctx
+    .rebuild()
+    .then(
+      (result) => ({ files: new Map(result.outputFiles.map((f) => [relative(OUT, f.path).split(sep).join("/"), f.contents])) }),
+      async (err) => ({ error: err.errors ? (await esbuild.formatMessages(err.errors, { kind: "error", color: false })).join("\n") : String(err) }),
+    )
+    .then((build) => {
+      if (latest?.files) previous = latest.files;
+      latest = build;
+      pending = undefined;
+      if (build.error) console.error(build.error);
+      return build;
+    }));
+
+const send = (res, status, ext, body) => {
+  res.writeHead(status, { "Content-Type": TYPES[ext] ?? "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(body);
+};
+const escape = (text) => text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const errorPage = (error) =>
+  `<!doctype html><meta charset="utf-8"><title>Build-Fehler</title><body style="font-family:monospace;padding:16px">` +
+  `<h1>Build-Fehler</h1><pre style="white-space:pre-wrap">${escape(error)}</pre>`;
+
+createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const path = decodeURIComponent(url.pathname);
+  try {
+    if (path === "/" || path === "/dev" || path === "/dev/") {
+      res.writeHead(302, { Location: `/dev/index.html${url.search}` }).end();
+    } else if (path.startsWith("/dev/") && path.endsWith(".html")) {
+      const file = normalize(join(DEV, path.slice("/dev/".length)));
+      if (!file.startsWith(DEV)) return send(res, 404, "", "Nicht gefunden");
+      const html = await readFile(file); // vor dem Build: fehlende Seite → 404
+      const build = await rebuild();
+      if (build.error) send(res, 500, ".html", errorPage(build.error));
+      else send(res, 200, ".html", html);
+    } else if (path.startsWith(`${DIST}/`)) {
+      const build = pending ? await pending : (latest ?? (await rebuild()));
+      const name = path.slice(DIST.length + 1);
+      const body = build.files?.get(name) ?? previous.get(name);
+      if (body) send(res, 200, extname(name), body);
+      else send(res, 404, "", build.error ?? "Nicht gefunden");
+    } else {
+      send(res, 404, "", "Nicht gefunden");
+    }
+  } catch (err) {
+    if (err?.code === "ENOENT") send(res, 404, "", "Nicht gefunden");
+    else send(res, 500, "", String(err?.stack ?? err));
+  }
+}).listen(port, "127.0.0.1", () => console.log(`Vorschau: http://localhost:${port}/dev/index.html`));

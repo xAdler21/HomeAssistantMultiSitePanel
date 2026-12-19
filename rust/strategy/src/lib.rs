@@ -141,6 +141,13 @@ const ALERT_DOMAINS: [&str; 3] = ["lock", "cover", "binary_sensor"];
 
 /// Erzeugt die Lovelace-Dashboard-Konfiguration `{"views": [...]}`.
 pub fn generate(input: &StrategyInput) -> Value {
+    // Entwürfe (aus 0.4 `entwurf`) zeigt nur das Einrichtungs-Panel, wie in 0.4
+    let is_draft = |s: &Site| s.extra.get("draft") == Some(&Value::Bool(true));
+    if input.config.sites.iter().any(is_draft) {
+        let mut input = input.clone();
+        input.config.sites.retain(|s| !is_draft(s));
+        return Gen::new(&input).dashboard();
+    }
     Gen::new(input).dashboard()
 }
 
@@ -485,24 +492,38 @@ fn shown(e: &EntityEntry, hide_label: &str) -> bool {
         || e.labels.iter().any(|l| l == hide_label))
 }
 
-/// Nur Entitäten der Domains in `order`, sortiert nach deren Reihenfolge, dann Name ohne Groß/Klein.
+/// Nur Entitäten der Domains in `order`, sortiert nach deren Reihenfolge, dann Name (deutsch, `fold`); bei
+/// Gleichstand der Originaltext, dann die Entitäts-ID.
 fn sorted<'e, S: AsRef<str>>(
     entities: impl Iterator<Item = &'e EntityEntry>,
     order: &[S],
 ) -> Vec<&'e EntityEntry> {
-    // shortcut: Vergleich nach Unicode-Codepunkten (Umlaute nach z); bei Bedarf Kollation wie localeCompare
     let mut keyed: Vec<_> = entities
         .filter_map(|e| {
             let rank = order.iter().position(|d| d.as_ref() == domain(e))?;
-            let name = e
-                .name
-                .as_deref()
+            let name = (e.name.as_deref())
+                .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| e.entity_id.split_once('.').map_or("", |(_, o)| o));
-            Some(((rank, name.to_lowercase()), e))
+            Some(((rank, fold(name), name, e.entity_id.as_str()), e))
         })
         .collect();
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
     keyed.into_iter().map(|(_, e)| e).collect()
+}
+
+/// Vergleichsschlüssel wie im deutschen Telefonbuch: ohne Groß/Klein, ä/ö/ü wie a/o/u, ß wie ss.
+fn fold(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars().flat_map(char::to_lowercase) {
+        match c {
+            'ä' => out.push('a'),
+            'ö' => out.push('o'),
+            'ü' => out.push('u'),
+            'ß' => out.push_str("ss"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn domain(e: &EntityEntry) -> &str {

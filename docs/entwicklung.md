@@ -42,6 +42,43 @@ $env:VIRTUAL_ENV = "C:\Users\User\.cache\multisite\venv"; & "$venv\maturin.exe" 
 cd frontend; npm run build; npm run lint; npm run typecheck; npm test; cd ..
 ```
 
+## Lokale Vorschau
+
+Panels, Strategie und Karten laufen ohne Home Assistant im Browser, mit nachgebautem `hass` und erfundenen
+Demodaten (`frontend/dev/`). Voraussetzung: der WASM-Kern ist gebaut (`npm run build:wasm`, liegt in
+`frontend/src/wasm/pkg`).
+
+```powershell
+cd frontend; npm run dev          # oder: node dev/server.mjs --port 8765
+```
+
+Dann http://localhost:8765/ öffnen. In Claude Code startet die Konfiguration `vorschau` aus
+`.claude/launch.json` denselben Server. Der Server bündelt bei jedem Aufruf einer Seite neu (esbuild-wasm, nur im
+Speicher, schreibt nichts) und zeigt Build-Fehler als Seite. Die Panels und `multisite.js` kommen unter derselben
+Adresse wie in HA (`/multisite_panel/dist/…`).
+
+| Seite | Inhalt |
+|---|---|
+| `/dev/index.html` | Übersicht |
+| `/dev/setup.html` | Einrichtungs-Panel `multisite-setup-panel` (wie von `ha-panel-custom` mit `hass`, `narrow`, `route`, `panel`) |
+| `/dev/automaton.html` | Automaton-Panel `multisite-automaton-panel` |
+| `/dev/dashboard.html` | ruft die Strategie `ll-strategy-dashboard-multisite` auf und zeigt die Views als Tabs; eigene Karten laufen echt, HA-Karten erscheinen als Platzhalter (Typ, Entität, Name) |
+
+URL-Parameter (kombinierbar): `?reset` Demodaten wiederherstellen · `?user=gast` Benutzer ohne Admin-Rechte ·
+`?dark` dunkles Thema · `?lang=en` Englisch · `?narrow` schmale Ansicht (sonst unter 870 px wie in HA) ·
+`?view=<pfad>` Ansicht des Dashboards.
+
+- `dev/mock-hass.ts` bildet alle Websocket-Befehle aus [architektur.md](architektur.md) Abschnitt 3 nach, dazu die
+  HA-Register (Entitäten, Geräte, Bereiche, Etagen, Labels) und Schalten über `callService`. Die Logik kommt wie im
+  Backend aus dem WASM-Kern; was er (noch) nicht exportiert, antwortet mit dem Fehler `not_supported`. Gespeichert
+  wird im localStorage (Schlüssel `msp-dev-store`), andere Tabs übernehmen Änderungen sofort.
+- Abweichungen vom Backend: Export und Import nur als JSON (gültiges YAML); Bilanzsummen sind erfunden; die
+  Live-Werte des Automaton rechnet `automaton_simulate` zum aktuellen Zeitpunkt neu (Latch und Timer ohne Gedächtnis),
+  Aktionen werden nicht ausgeführt.
+- In der Browser-Konsole steht das aktuelle Objekt als `hass`, z. B.
+  `await hass.callWS({ type: "multisite_panel/diagnose" })`.
+- Icons lädt `<ha-icon>` aus `@mdi/js` (jsDelivr); ohne Internet erscheinen Platzhalter.
+
 ## Paket bauen
 
 `werkzeuge/deploy.ps1` baut dieselbe ZIP wie das Release (Frontend, Rust-Kern für HA OS) nach

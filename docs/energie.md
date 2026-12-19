@@ -26,13 +26,15 @@ Unbekannte Schlüssel bleiben auf jeder Ebene erhalten.
 Festlegungen: Leerer `name` wird die ID. Doppelte Kanten werden still entfernt. Bei Fehlern kommt
 `ApiError` `invalid` mit allen Hinweisen (auch Warnungen), sonst die normalisierte Konfiguration.
 `energy_diagnose(config)` (zusätzlich zum Vertrag) liefert nur die Hinweise. Alle anderen Funktionen
-normalisieren zuerst und scheitern an Fehlern. `null` als Werte, Summen oder Filter gilt als leer.
+normalisieren zuerst und scheitern an Fehlern. `null` als Werte oder Summen gilt als leer.
 
 ## Filter
 
-`{"medium": str | [str], "site": str | null}`. Ohne `medium` alle Medien. Mit `site`: die Knoten des
-Standorts und alle ihre Vorgänger (damit der versorgende Zähler sichtbar bleibt). Nachfahren ohne eigenes
-`site` gehören nicht dazu. Rest, Bilanz, Vollständigkeit und die Rest-Plätze im Layout rechnen trotzdem
+`{"medium": str, "site": str | null}` mit genau einem Medium. Eine Liste, ein fehlendes oder unbekanntes
+Medium und `null` als Filter ergeben `ApiError` `invalid_filter` (`energy_flow`, `energy_layout`,
+`energy_balance`). Mit `site`: die Knoten des Standorts, ihre Nachfahren ohne eigenes `site` (Heizkreis und
+Warmwasser unter dem Kessel; Nachfahren mit einem anderen `site` und was darunter hängt nicht) und alle
+Vorgänger davon (damit der versorgende Zähler sichtbar bleibt). Rest, Bilanz, Vollständigkeit und die Rest-Plätze im Layout rechnen trotzdem
 über das ganze Medium: Was ein Zähler an einen anderen Standort liefert und dort gemessen wird, gilt nicht
 als „nicht erfasst“. Die Summe `total` der Bilanz zählt dagegen nur Knoten des Standorts (siehe Bilanz).
 
@@ -44,8 +46,9 @@ als „nicht erfasst“. Die Summe `total` der Bilanz zählt dagegen nur Knoten 
 - Kantenleistung = Leistung des Zielknotens, wenn er genau einen Eltern-Knoten hat; sonst unbekannt
   (die Aufteilung ist dann nicht bekannt). `direction` 1/−1 nach Vorzeichen, 0 bei 0 oder unbekannt.
 - Rest „nicht erfasst“ eines Knotens mit Wert und Kindern = Leistung − Summe der bekannten
-  Kantenleistungen. Er erscheint, wenn mindestens ein Kind unbekannt ist oder |Rest| > 1 % der
-  Elternleistung (`REST_THRESHOLD`; kleinere Abweichungen sind Messrauschen). Er kann negativ sein.
+  Kantenleistungen. Er erscheint, wenn mindestens ein Kind unbekannt ist oder |Rest| > max(1 % der
+  Elternleistung, 5 W) (`REST_THRESHOLD`, `REST_MIN_W`; kleinere Abweichungen sind Messrauschen, auch um
+  0 W). Er kann negativ sein.
 
 ## Layout (`energy_layout`)
 
@@ -59,17 +62,21 @@ ist senkrecht zur höchsten zentriert. `x`/`y` ist die linke obere Ecke.
 | Abstand zwischen Ebenen | 80 |
 | Abstand in einer Ebene | 24 |
 
-Manuelle `position` überschreibt `x`/`y`, die Ebene bleibt (andere Knoten weichen nicht aus). Jeder
+Manuelle `position` überschreibt `x`/`y`, begrenzt auf ≥ 0 (damit `width`/`height` alle Knoten umfassen);
+die Ebene bleibt (andere Knoten weichen nicht aus). Jeder
 Knoten mit Messung (full, partial, estimated) und Kindern im Medium (auch an anderen Standorten) bekommt
 einen Platz `rest:<parent>` in der nächsten Ebene, auch wenn gerade kein Rest erscheint (das Bild springt
 dann nicht). Nach dem Sortieren steht er direkt hinter dem letzten Geschwister in dieser Ebene.
 
 ## Bilanz (`energy_balance`)
 
+- Wie im Fluss zählen Summen nur bei `measurement` full, partial oder estimated; bei none und planned
+  werden `sums` und `previous` ignoriert (`in`, `out`, `previous_in` sind dann null).
 - Netto eines Knotens = `in − out` (fehlende Seite 0), sobald eine Seite bekannt ist. So zählt die
   Einspeisung eines Kindes (PV) gegen den Bezug des Eltern-Knotens.
-- `untracked` = Netto Eltern − Summe Netto der Kinder, nur wenn alle Kinder einen Wert haben. Kinder mit
-  mehreren Eltern gelten als ohne Wert.
+- `untracked` = Netto Eltern − Summe Netto der Kinder, nur wenn alle Kinder einen Wert haben und
+  |Rest| > max(1 % des Netto der Eltern, 0,05 kWh) (`REST_MIN_KWH`), sonst null (bei `complete: true`
+  heißt null also „kein nennenswerter Rest“). Kinder mit mehreren Eltern gelten als ohne Wert.
 - `complete` = alle Kinder haben einen Wert (ohne Kinder: true).
 - `change_pct` = Änderung von `in` gegenüber `previous_in` in %, nur wenn der Vorzeitraum ≠ 0 ist.
 - `total` = Summe von `in`/`out` der obersten Knoten mit Wert im sichtbaren Teilgraph (darunterliegende

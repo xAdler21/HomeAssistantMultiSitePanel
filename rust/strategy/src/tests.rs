@@ -123,6 +123,15 @@ fn cards(view: &Value) -> Vec<Vec<String>> {
 }
 
 #[test]
+fn draft_sites_are_hidden() {
+    let mut inp = input();
+    inp["config"]["sites"][1]["draft"] = json!(true);
+    let out = generate(&inp);
+    assert!(!paths(&out).iter().any(|p| p.starts_with("linden")));
+    assert!(!out.to_string().contains("\"site\":\"linden\""));
+}
+
+#[test]
 fn views_and_paths() {
     let out = generate(&input());
     assert_eq!(
@@ -152,6 +161,100 @@ fn views_and_paths() {
     assert_eq!(sub["subview"], true);
     assert_eq!(sub["back_path"], "linden");
     assert_eq!(view(&out, "linden")["subview"], Value::Null);
+    // Feste View-Pfade sind als Standort-ID verboten (normalize: reserved_id), sonst gäbe es sie doppelt
+    let sites = ["firma", "linden", "gartenhaus"];
+    for path in paths(&out) {
+        if !path.contains('-') && !sites.contains(&path) {
+            assert!(msp_sites::normalize::is_reserved(path), "{path}");
+        }
+    }
+}
+
+#[test]
+fn german_sort() {
+    // ohne Groß/Klein, Umlaute wie Grundbuchstaben, ß wie ss; Gleichstand: Originaltext, dann Entitäts-ID
+    let names = [
+        ("light.zaun", "Zaun"),
+        ("light.oel", "Öl"),
+        ("light.baum_klein", "äpfelbaum"),
+        ("light.baum", "Äpfelbaum"),
+        ("light.apfel", "Apfel"),
+        ("light.strasse_b", "Strasse B"),
+        ("light.strasse", "Straße"),
+        ("light.zaun_2", "Zaun"),
+        ("light.ohne_namen", ""),
+    ];
+    let entities: Vec<Value> = names
+        .iter()
+        .map(|(id, name)| json!({"entity_id": id, "area_id": "garten", "name": name}))
+        .chain([
+            json!({"entity_id": "light.aerger", "area_id": "garten"}),
+            json!({"entity_id": "switch.aal", "area_id": "garten", "name": "Aal"}),
+        ])
+        .collect();
+    let out = generate(&json!({
+        "config": {"sites": [{"id": "haus", "name": "Haus", "mode": "direct", "areas": ["garten"]}]},
+        "registry": {"areas": [{"area_id": "garten", "name": "Garten"}], "entities": entities}
+    }));
+    assert_eq!(
+        cards(view(&out, "haus")),
+        [vec![
+            "heading:Garten",
+            "tile:light.aerger",
+            "tile:light.apfel",
+            "tile:light.baum",
+            "tile:light.baum_klein",
+            // leerer Name wie fehlender: Teil der Entitäts-ID
+            "tile:light.ohne_namen",
+            "tile:light.oel",
+            "tile:light.strasse",
+            "tile:light.strasse_b",
+            "tile:light.zaun",
+            "tile:light.zaun_2",
+            "tile:switch.aal",
+        ]]
+    );
+}
+
+/// Keine Panik über die Schnittstelle: jede Eingabe ergibt ein Ergebnis oder einen Fehler.
+#[test]
+fn odd_input_never_panics() {
+    let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
+    for text in ["null", "[]", "1e400", "\"x\"", deep.as_str()] {
+        let _ = strategy_generate(text);
+    }
+    let base = input();
+    for v in [
+        json!(null),
+        json!(1),
+        json!("x"),
+        json!([]),
+        json!({}),
+        json!([null, {}]),
+    ] {
+        for key in [
+            "config", "registry", "user", "options", "energy", "language",
+        ] {
+            let mut input = base.clone();
+            input[key] = v.clone();
+            let _ = strategy_generate(&input.to_string());
+        }
+        // Standorte und Register mit kaputten oder widersprüchlichen Einträgen
+        let mut input = base.clone();
+        input["config"]["sites"] = json!([
+            {"id": "a", "users": ["u", "u"], "floors": ["eg", "eg"], "areas": ["eg", "hof"]},
+            {"id": "a", "mode": "direct"}, {"id": "", "name": ""}
+        ]);
+        input["registry"]["devices"] =
+            json!([{"id": "d", "parent_device_id": "d"}, {"id": "e", "parent_device_id": "fehlt"}]);
+        input["registry"]["entities"] = json!([
+            {"entity_id": "ohnepunkt", "device_id": "e", "labels": ["favorit"]},
+            {"entity_id": ".", "device_id": "d"}, {"entity_id": "light.", "area_id": "hof", "name": ""}
+        ]);
+        input["config"]["general"]["domains"] = json!(["", "light", "light"]);
+        input["energy"]["heating_systems"] = json!([{"id": ""}, {}]);
+        assert!(strategy_generate(&input.to_string()).is_ok());
+    }
 }
 
 #[test]

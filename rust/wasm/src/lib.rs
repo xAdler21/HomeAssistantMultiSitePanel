@@ -35,6 +35,8 @@ export! {
     energy_diagnose => msp_energy::api::energy_diagnose [config: &str];
     energy_flow => msp_energy::api::energy_flow [config: &str, values: &str, filter: &str];
     energy_layout => msp_energy::api::energy_layout [config: &str, filter: &str];
+    energy_balance => msp_energy::api::energy_balance [config: &str, sums: &str, previous: &str, filter: &str];
+    ems_suggest => msp_energy::api::ems_suggest [entities: &str];
     heating_templates => msp_energy::api::heating_templates [];
     automaton_catalog => msp_automaton::api::automaton_catalog [];
     automaton_normalize => msp_automaton::api::automaton_normalize [circuit: &str];

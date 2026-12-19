@@ -1,5 +1,6 @@
 //! Sonnenereignisse und Sonnenhöhe gegen astral 2.2, aufgerufen wie HA (`helpers/sun.py`):
-//! `astral.sun.<event>(Observer(lat, lon, elevation), lokales_datum)`, `elevation(..., with_refraction=False)`.
+//! `astral.sun.<event>(Observer(lat, lon, elevation), lokales_datum)`; Sonnenhöhe wie `sun.sun`
+//! (`components/sun/entity.py`: `astral.sun.elevation(observer, utc_zeit)`, mit Refraktion).
 //! Orte erfunden; Werte erzeugt mit der astral-Version aus der Test-venv.
 
 use jiff::civil::date;
@@ -149,20 +150,27 @@ fn sun_event_stays_on_the_local_date_far_from_the_zone_meridian() {
     }
 }
 
-/// (Ort, ms UTC, Sonnenhöhe ohne Refraktion laut astral)
+/// (Ort, ms UTC, Sonnenhöhe mit Refraktion laut astral)
 const ELEVATIONS: &[(&str, i64, f64)] = &[
-    ("munich", 1781000000000, 62.197936),
-    ("munich", 1790000000000, 27.736485),
-    ("munich", 1798000000000, -24.691563),
-    ("berlin", 1781000000000, 58.800888),
-    ("berlin", 1790000000000, 24.282011),
-    ("berlin", 1798000000000, -24.155511),
-    ("sydney", 1781000000000, -40.750112),
-    ("sydney", 1790000000000, -56.136452),
-    ("sydney", 1798000000000, 55.162333),
-    ("svalbard", 1781000000000, 34.514123),
-    ("svalbard", 1790000000000, 7.990191),
-    ("svalbard", 1798000000000, -24.431656),
+    ("munich", 1781000000000, 62.206443),
+    ("munich", 1790000000000, 27.767045),
+    ("munich", 1798000000000, -24.679012),
+    ("berlin", 1781000000000, 58.810657),
+    ("berlin", 1790000000000, 24.317574),
+    ("berlin", 1798000000000, -24.142644),
+    ("sydney", 1781000000000, -40.743414),
+    ("sydney", 1790000000000, -56.132580),
+    ("sydney", 1798000000000, 55.173559),
+    ("svalbard", 1781000000000, 34.537533),
+    ("svalbard", 1790000000000, 8.098576),
+    ("svalbard", 1798000000000, -24.418953),
+    // München 2026-06-21 um den Sonnenaufgang: hier ist die Refraktion am größten (ohne: −3,87 … 3,03)
+    ("munich", 1782010188211, -3.780718),
+    ("munich", 1782011388211, -1.070959),
+    ("munich", 1782011628211, -0.379631),
+    ("munich", 1782011868211, 0.257902),
+    ("munich", 1782012108211, 0.717088),
+    ("munich", 1782013308211, 3.256016),
 ];
 
 #[test]
@@ -185,11 +193,13 @@ fn crossing_is_within_one_second_and_on_the_new_side() {
     let midnight = 1_782_000_000_000; // 2026-06-21T00:00Z
     let up = next_elevation_crossing(&env, midnight, 0.0, DAY).unwrap();
     assert!(sun_elevation(&env, up) > 0.0 && sun_elevation(&env, up - 1000) <= 0.0);
-    // Geometrisch 0° liegt wenige Minuten nach dem Sonnenaufgang (Oberrand mit Refraktion).
+    // laut astral (mit Refraktion) −0,38° bzw. +0,26°, ohne Refraktion läge 0° erst nach dem zweiten Zeitpunkt
+    assert!(1_782_011_628_211 < up && up < 1_782_011_868_211, "{up}");
+    // Mitte der Sonne bei 0° (mit Refraktion) liegt wenige Minuten nach dem Sonnenaufgang (Oberrand, 500 m Höhe).
     let sunrise = sun_event(&env, date(2026, 6, 21), SunEvent::Sunrise).unwrap();
     assert!(up > sunrise && up - sunrise < 10 * 60_000, "{up} {sunrise}");
 
-    // Abwärts durch −6°: kurz vor der Abenddämmerung (die zählt Refraktion und 500 m Höhe mit).
+    // Abwärts durch −6°: kurz vor der Abenddämmerung (die zählt auch die 500 m Höhe mit).
     let down = next_elevation_crossing(&env, up, -6.0, DAY).unwrap();
     assert!(sun_elevation(&env, down) <= -6.0 && sun_elevation(&env, down - 1000) > -6.0);
     let dusk = sun_event(&env, date(2026, 6, 21), SunEvent::Dusk).unwrap();

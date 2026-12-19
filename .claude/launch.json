@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "vorschau",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["frontend/dev/server.mjs", "--port", "8765"],
+      "port": 8765
+    }
+  ]
+}

@@ -2,13 +2,18 @@
 //!
 //! Netto eines Knotens = `in − out` (fehlende Seite = 0), sobald mindestens eine Seite bekannt ist.
 //! Damit zählt Einspeisung/Erzeugung eines Kindes (z. B. PV) richtig gegen den Bezug des Elternknotens.
+//! Wie im Fluss zählen Summen nur bei `measurement` full, partial oder estimated.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::flow::notable;
 use crate::graph::{Filter, Sub};
-use crate::model::EnergyConfig;
+use crate::model::{EnergyConfig, Node};
+
+/// Mindestabweichung in kWh, darunter ist der Rest Rundung/Messrauschen.
+pub const REST_MIN_KWH: f64 = 0.05;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct InOut {
@@ -31,7 +36,8 @@ pub struct BalanceNode {
     pub input: Option<f64>,
     #[serde(rename = "out")]
     pub output: Option<f64>,
-    /// Netto Eltern − Summe Netto der Kinder; nur wenn alle Werte da sind
+    /// Netto Eltern − Summe Netto der Kinder; nur wenn alle Werte da sind und |Rest| > max(1 % der
+    /// Eltern, `REST_MIN_KWH`)
     pub untracked: Option<f64>,
     /// alle Kinder gemessen (ohne Kinder: true)
     pub complete: bool,
@@ -56,14 +62,21 @@ pub fn balance(
     // Rest und Vollständigkeit über das ganze Medium, ausgegeben nur der Teilgraph des Filters
     let sub = Sub::new(cfg, &filter.medium_only());
     let view = Sub::new(cfg, filter);
-    let get = |m: &BTreeMap<String, InOut>, id: &str| m.get(id).copied().unwrap_or_default();
-    let net: Vec<Option<f64>> = sub.nodes.iter().map(|n| get(sums, &n.id).net()).collect();
+    // Summen von Knoten ohne Messung (none, planned) zählen nicht, wie im Fluss
+    let get = |m: &BTreeMap<String, InOut>, n: &Node| {
+        n.measurement
+            .is_measured()
+            .then(|| m.get(&n.id).copied())
+            .flatten()
+            .unwrap_or_default()
+    };
+    let net: Vec<Option<f64>> = sub.nodes.iter().map(|n| get(sums, n).net()).collect();
 
     let nodes = (0..sub.nodes.len())
         .filter(|&v| view.contains(&sub.nodes[v].id))
         .map(|v| {
-            let id = &sub.nodes[v].id;
-            let now = get(sums, id);
+            let node = sub.nodes[v];
+            let now = get(sums, node);
             // Kinder mit mehreren Eltern: Aufteilung unbekannt, zählen als nicht gemessen
             let kids: Vec<Option<f64>> = sub.children[v]
                 .iter()
@@ -72,16 +85,17 @@ pub fn balance(
             let complete = kids.iter().all(Option::is_some);
             let untracked = match net[v] {
                 Some(p) if complete && !kids.is_empty() => {
-                    Some(p - kids.iter().flatten().sum::<f64>())
+                    let rest = p - kids.iter().flatten().sum::<f64>();
+                    notable(rest, p, REST_MIN_KWH).then_some(rest)
                 }
                 _ => None,
             };
-            let previous_in = get(previous, id).input;
+            let previous_in = get(previous, node).input;
             let change_pct = match (now.input, previous_in) {
                 (Some(a), Some(b)) if b != 0.0 => Some((a - b) / b * 100.0),
                 _ => None,
             };
-            let node = BalanceNode {
+            let out = BalanceNode {
                 input: now.input,
                 output: now.output,
                 untracked,
@@ -89,7 +103,7 @@ pub fn balance(
                 previous_in,
                 change_pct,
             };
-            (id.clone(), node)
+            (node.id.clone(), out)
         })
         .collect();
 
@@ -105,7 +119,7 @@ pub fn balance(
             (Some(site), Some(own)) => site == own,
             (Some(_), None) => view.parents[v].iter().any(|&p| mine[p]),
         };
-        let io = get(sums, &node.id);
+        let io = get(sums, node);
         let has = mine[v] && io.net().is_some();
         if has && !covered[v] {
             total.input = add(total.input, io.input);
@@ -142,6 +156,17 @@ mod tests {
         serde_json::from_value(json!({"medium": "electricity"})).unwrap()
     }
 
+    /// Beispiel mit Messung an allen Knoten außer der geplanten Wallbox
+    fn measured() -> EnergyConfig {
+        let mut cfg = beispiel();
+        for n in &mut cfg.nodes {
+            if n.id != "wallbox" {
+                n.measurement = crate::model::Measurement::Full;
+            }
+        }
+        cfg
+    }
+
     #[test]
     fn untracked_with_all_values() {
         let now = sums(json!({
@@ -151,7 +176,7 @@ mod tests {
             "pv_halle": {"out": 50.0}
         }));
         let before = sums(json!({"zaehler_birkenweg": {"in": 80.0}, "gaestehaus": {"in": 0.0}}));
-        let b = balance(&beispiel(), &now, &before, &electricity());
+        let b = balance(&measured(), &now, &before, &electricity());
         let z = &b.nodes["zaehler_birkenweg"];
         // (100 − 20) − (30 + 40 − 50) = 60
         assert_eq!(z.untracked, Some(60.0));
@@ -185,7 +210,7 @@ mod tests {
             "pv_halle": {"out": 50.0}
         }));
         let filter = serde_json::from_value(json!({"medium": "electricity", "site": "am_feld"}));
-        let b = balance(&beispiel(), &now, &BTreeMap::new(), &filter.unwrap());
+        let b = balance(&measured(), &now, &BTreeMap::new(), &filter.unwrap());
         assert!(!b.nodes.contains_key("gaestehaus"));
         assert_eq!(b.nodes["zaehler_birkenweg"].untracked, Some(60.0));
         // Summe nur über die Knoten des Standorts: der Zähler (Birkenweg) versorgt auch das Gästehaus
@@ -200,15 +225,15 @@ mod tests {
 
     #[test]
     fn site_total_inherits_site_from_parents() {
-        // Heizkreis ohne `site` hängt am Kessel der Lindenstraße und zählt zu ihr; der Gaszähler (Standort)
-        // hat keinen Wert, das Netz (ohne `site`, ohne Eltern) gehört zu keinem Standort.
+        // Heizkreis ohne `site` hängt am Kessel der Lindenstraße (ohne Wert) und zählt zu ihr; das Netz
+        // (ohne `site`, ohne Eltern) gehört zu keinem Standort.
         let now =
             sums(json!({"netz": {"in": 500.0}, "hk1_4a": {"in": 10.0}, "haus_4a": {"in": 8.0}}));
-        let filter = serde_json::from_value(json!({"site": "lindenstrasse"})).unwrap();
-        let b = balance(&beispiel(), &now, &BTreeMap::new(), &filter);
+        let filter = serde_json::from_value(json!({"medium": "heat", "site": "lindenstrasse"}));
+        let b = balance(&measured(), &now, &BTreeMap::new(), &filter.unwrap());
         assert_eq!(b.total.input, Some(10.0));
-        let filter = serde_json::from_value(json!({"site": "birkenweg"})).unwrap();
-        let b = balance(&beispiel(), &now, &BTreeMap::new(), &filter);
+        let filter = serde_json::from_value(json!({"medium": "electricity", "site": "birkenweg"}));
+        let b = balance(&measured(), &now, &BTreeMap::new(), &filter.unwrap());
         assert_eq!(b.total.input, None);
     }
 
@@ -219,7 +244,7 @@ mod tests {
             "gaestehaus": {"in": 30.0},
             "pv_halle": {"in": null, "out": null}
         }));
-        let b = balance(&beispiel(), &now, &BTreeMap::new(), &electricity());
+        let b = balance(&measured(), &now, &BTreeMap::new(), &electricity());
         let z = &b.nodes["zaehler_birkenweg"];
         assert!(!z.complete);
         assert_eq!(z.untracked, None);
@@ -236,11 +261,61 @@ mod tests {
 
     #[test]
     fn total_sums_independent_roots() {
-        let now = sums(
-            json!({"zaehler_birkenweg": {"in": 10.0}, "gaszaehler": {"in": 5.0}, "kessel_4a": {"in": 4.0}}),
-        );
-        let b = balance(&beispiel(), &now, &BTreeMap::new(), &Filter::default());
+        let cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [{"id": "z1", "medium": "electricity", "kind": "meter", "measurement": "full"},
+                      {"id": "z2", "medium": "electricity", "kind": "meter", "measurement": "full"},
+                      {"id": "halle", "medium": "electricity", "kind": "building", "measurement": "full"}],
+            "edges": [{"from": "z1", "to": "halle"}]
+        }))
+        .unwrap();
+        let now = sums(json!({"z1": {"in": 10.0}, "z2": {"in": 5.0}, "halle": {"in": 4.0}}));
+        let b = balance(&cfg, &now, &BTreeMap::new(), &electricity());
         assert_eq!(b.total.input, Some(15.0));
         assert_eq!(b.total.output, None);
+    }
+
+    #[test]
+    fn sums_of_unmeasured_nodes_are_ignored() {
+        // Netz, Werkstatt (none) und Wallbox (planned) haben Summen, die wie im Fluss nicht zählen
+        let now = sums(json!({
+            "netz": {"in": 500.0},
+            "zaehler_birkenweg": {"in": 100.0},
+            "gaestehaus": {"in": 30.0},
+            "werkstatt": {"in": 40.0},
+            "pv_halle": {"out": 50.0},
+            "wallbox": {"in": 3.0}
+        }));
+        let before = sums(json!({"werkstatt": {"in": 20.0}}));
+        let b = balance(&beispiel(), &now, &before, &electricity());
+        for id in ["netz", "werkstatt", "wallbox"] {
+            assert_eq!(b.nodes[id].input, None, "{id}");
+        }
+        assert_eq!(b.nodes["werkstatt"].previous_in, None);
+        assert!(!b.nodes["zaehler_birkenweg"].complete);
+        assert_eq!(b.nodes["zaehler_birkenweg"].untracked, None);
+        assert!(!b.nodes["gaestehaus"].complete);
+        assert_eq!(b.total.input, Some(100.0));
+    }
+
+    #[test]
+    fn untracked_threshold() {
+        let cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [{"id": "a", "medium": "electricity", "kind": "meter", "measurement": "full"},
+                      {"id": "b", "medium": "electricity", "kind": "building", "measurement": "full"}],
+            "edges": [{"from": "a", "to": "b"}]
+        }))
+        .unwrap();
+        let untracked = |a: f64, b: f64| {
+            let now = sums(json!({"a": {"in": a}, "b": {"in": b}}));
+            let r = balance(&cfg, &now, &BTreeMap::new(), &electricity());
+            assert!(r.nodes["a"].complete);
+            r.nodes["a"].untracked
+        };
+        // Mindestschwelle 0,05 kWh: Eltern 0, Kind −0,01 → kein Rest; −0,1 → Rest
+        assert_eq!(untracked(0.0, -0.01), None);
+        assert_eq!(untracked(0.0, -0.1), Some(0.1));
+        // 1 % von 100 kWh: 0,5 kWh Abweichung ist Rauschen, 2 kWh nicht
+        assert_eq!(untracked(100.0, 99.5), None);
+        assert_eq!(untracked(100.0, 98.0), Some(2.0));
     }
 }

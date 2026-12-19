@@ -34,8 +34,12 @@ pub const ON_LIKE: &[&str] = &[
     "detected",
     "true",
 ];
-/// Zustände ohne Aussage: `on_unavailable` greift, Taster ignorieren Wechsel von/zu ihnen.
+/// Zustände ohne Aussage: `on_unavailable` greift, Taster ignorieren Wechsel von/zu ihnen (Ausnahme siehe
+/// [`PRESS_DOMAINS`]).
 pub const UNAVAILABLE: &[&str] = &["unavailable", "unknown"];
+/// Domains, deren Zustand der Zeitpunkt des letzten Drucks ist; vor dem ersten Druck `unknown`, darum zählt bei
+/// ihnen auch der Wechsel von `unknown` auf einen Wert als Druck.
+pub const PRESS_DOMAINS: &[&str] = &["event", "button", "input_button"];
 pub const SNAPSHOT_VERSION: u32 = 1;
 /// So weit sucht `sun` den nächsten Durchgang; ohne Treffer (Polartag/-nacht) wird danach neu gesucht.
 /// Liegt ein berechneter Durchgang knapp zu früh, findet die Suche beim Wecken den Rest (immer > now).
@@ -124,7 +128,7 @@ pub struct Values {
     pub errors: Vec<RunError>,
 }
 
-/// Zu speichernder Zustand: je Schaltplan die `latch`- und `timer`-Knoten.
+/// Zu speichernder Zustand: je Schaltplan die `latch`- und `timer`-Knoten und Entitäten mit Hystereseband.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: u32,
@@ -137,8 +141,8 @@ pub struct NodeSnap {
     #[serde(rename = "type")]
     pub kind: String,
     pub value: bool,
-    /// letzte Eingangswerte (Bezug für Flanken): timer `[in]`, latch `[set, reset, toggle]`
-    #[serde(default)]
+    /// letzte Eingangswerte (Bezug für Flanken): timer `[in]`, latch `[set, reset, toggle]`; fehlt bei entity
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<bool>,
     /// laufender Timer: anstehende Wechsel mit Deadline (ms)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -275,11 +279,16 @@ impl Engine {
         self.finish(out)
     }
 
-    /// Einen Schaltplan neu laden oder hinzufügen; Speicher und laufende Timer gleicher Knoten bleiben.
+    /// Einen Schaltplan neu laden oder hinzufügen; Speicher und laufende Timer gleicher Knoten (ID und Typ)
+    /// bleiben, der Wert einer Entität mit Hysterese nur bei unveränderter Konfiguration.
     pub fn upsert(&mut self, circuit: Circuit, states: States, now: i64) -> Output {
         let mut out = Output::default();
         self.merge_states(states);
-        let snap = self.slots.remove(&circuit.id).and_then(|s| s.snapshot());
+        let snap = self.slots.remove(&circuit.id).and_then(|old| {
+            let mut snap = old.snapshot()?;
+            snap.retain(|id, n| n.kind != "entity" || same_block(&old.circuit, &circuit, id));
+            Some(snap)
+        });
         self.install(circuit, snap, now, &mut out);
         self.finish(out)
     }
@@ -313,12 +322,7 @@ impl Engine {
         state: Option<EntityState>,
         now: i64,
     ) -> Output {
-        let known = |s: Option<&EntityState>| {
-            s.filter(|s| !UNAVAILABLE.contains(&s.state.as_str()))
-                .map(|s| s.state.clone())
-        };
-        let (old, new) = (known(self.states.get(entity_id)), known(state.as_ref()));
-        let pulse = old.is_some() && new.is_some() && old != new;
+        let pulse = is_press(entity_id, self.states.get(entity_id), state.as_ref());
         let removed = state.is_none();
         match state {
             Some(s) => self.states.insert(entity_id.into(), s),
@@ -335,7 +339,7 @@ impl Engine {
                     if let Block::Button(c) = &n.block
                         && c.entity_id.as_deref() == Some(entity_id)
                     {
-                        n.st.pulse_until = Some(now + ms(c.duration_s));
+                        n.st.pulse_until = Some(now.saturating_add(pulse_ms(c.duration_s)));
                     }
                 }
             }
@@ -365,7 +369,7 @@ impl Engine {
                 format!("Block „{node_id}“ ist kein Taster"),
             ));
         };
-        node.st.pulse_until = Some(now + ms(c.duration_s));
+        node.st.pulse_until = Some(now.saturating_add(pulse_ms(c.duration_s)));
         let mut out = Output::default();
         step(slot, &self.env, &self.states, now, &mut out);
         Ok(self.finish(out))
@@ -535,6 +539,47 @@ fn ms(seconds: f64) -> i64 {
     (seconds * 1000.0).round() as i64
 }
 
+/// Impulsdauer (Taster, Timer `pulse`) in ms, mindestens [`catalog::MIN_PULSE_S`] (auch nicht normalisiert
+/// gespeicherte Schaltpläne).
+fn pulse_ms(seconds: f64) -> i64 {
+    ms(seconds.max(catalog::MIN_PULSE_S))
+}
+
+/// Ist der Zustandswechsel ein Tastendruck? Jeder Wechsel zwischen zwei Werten; von `unknown` auf einen Wert
+/// nur bei [`PRESS_DOMAINS`] (erster Druck); von oder zu `unavailable` und zu `unknown` nie.
+fn is_press(entity_id: &str, old: Option<&EntityState>, new: Option<&EntityState>) -> bool {
+    let (Some(old), Some(new)) = (old, new) else {
+        return false;
+    };
+    let (old, new) = (old.state.as_str(), new.state.as_str());
+    let first_press = old == "unknown"
+        && entity_id
+            .split_once('.')
+            .is_some_and(|(domain, _)| PRESS_DOMAINS.contains(&domain));
+    old != new && !UNAVAILABLE.contains(&new) && (first_press || !UNAVAILABLE.contains(&old))
+}
+
+/// Knoten mit Zustand im Snapshot: Speicher, Timer und Entitäten mit Hystereseband (`above`/`below`,
+/// Hysterese > 0; dort hängt der Wert vom vorigen ab).
+fn stateful(block: &Block) -> bool {
+    match block {
+        Block::Latch(_) | Block::Timer(_) => true,
+        Block::Entity(c) => {
+            matches!(c.mode, EntityMode::Above | EntityMode::Below) && c.hysteresis > 0.0
+        }
+        _ => false,
+    }
+}
+
+/// Hat der Knoten `id` in beiden Schaltplänen denselben Typ und dieselbe Konfiguration (nach Standardwerten)?
+fn same_block(a: &Circuit, b: &Circuit, id: &str) -> bool {
+    let block = |c: &Circuit| {
+        let n = c.nodes.iter().find(|n| n.id == id)?;
+        Block::parse(&n.kind, &n.config).ok()
+    };
+    block(a).is_some_and(|x| block(b) == Some(x))
+}
+
 /// Ein Durchgang nach einem Ereignis; geänderte Ausgänge melden und (wenn aktiv) handeln.
 fn step(
     slot: &mut Slot,
@@ -593,7 +638,7 @@ impl Run {
             };
             if let Some(s) = snap
                 .and_then(|s| s.get(&node.id))
-                .filter(|s| s.kind == node.kind)
+                .filter(|s| s.kind == node.kind && stateful(&block))
             {
                 st.value = s.value;
                 st.prev = Some(s.inputs.clone()).filter(|p| p.len() == inputs.len());
@@ -687,11 +732,9 @@ impl Run {
     }
 
     fn snapshot(&self) -> CircuitSnap {
-        let stateful = self
-            .nodes
+        self.nodes
             .iter()
-            .filter(|n| matches!(n.block, Block::Latch(_) | Block::Timer(_)));
-        stateful
+            .filter(|n| stateful(&n.block))
             .map(|n| {
                 let pending =
                     n.st.pending
@@ -713,12 +756,13 @@ impl Run {
 impl RNode {
     fn wakeup(&self, env: &Env, now: i64) -> Option<i64> {
         match &self.block {
-            Block::TimeWindow(w) => {
-                Some(msp_time::window_next_change(w, env, now).unwrap_or(now + WINDOW_HORIZON_MS))
-            }
+            Block::TimeWindow(w) => Some(
+                msp_time::window_next_change(w, env, now)
+                    .unwrap_or(now.saturating_add(WINDOW_HORIZON_MS)),
+            ),
             Block::Sun(c) => Some(
                 msp_time::next_elevation_crossing(env, now, c.elevation, SUN_HORIZON_MS)
-                    .unwrap_or(now + SUN_HORIZON_MS),
+                    .unwrap_or(now.saturating_add(SUN_HORIZON_MS)),
             ),
             Block::Button(_) => self.st.pulse_until.filter(|&u| u > now),
             // nach dem Laden auch in der Vergangenheit möglich (verpasste Deadline)
@@ -776,7 +820,10 @@ fn gate(mode: GateMode, ins: &[bool]) -> bool {
 }
 
 fn timer(c: &TimerCfg, st: &mut St, x: bool, now: i64, initial: bool) -> bool {
-    let d = ms(c.duration_s);
+    let due = now.saturating_add(match c.mode {
+        TimerMode::Pulse => pulse_ms(c.duration_s),
+        _ => ms(c.duration_s),
+    });
     match st.prev.as_deref() {
         // erster Start ohne Snapshot: der Eingang gilt als schon lange stabil
         None => {
@@ -784,16 +831,16 @@ fn timer(c: &TimerCfg, st: &mut St, x: bool, now: i64, initial: bool) -> bool {
             st.pending.clear();
         }
         Some(&[p]) if p != x => match c.mode {
-            TimerMode::Delay => st.pending.push((now + d, x)),
-            TimerMode::OnDelay if x => st.pending = vec![(now + d, true)],
-            TimerMode::OffDelay if !x => st.pending = vec![(now + d, false)],
+            TimerMode::Delay => st.pending.push((due, x)),
+            TimerMode::OnDelay if x => st.pending = vec![(due, true)],
+            TimerMode::OffDelay if !x => st.pending = vec![(due, false)],
             TimerMode::OnDelay | TimerMode::OffDelay => {
                 st.pending.clear();
                 st.value = x;
             }
             TimerMode::Pulse if x => {
                 st.value = true;
-                st.pending = vec![(now + d, false)];
+                st.pending = vec![(due, false)];
             }
             TimerMode::Pulse => {}
         },

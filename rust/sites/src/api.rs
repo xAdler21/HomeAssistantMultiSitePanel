@@ -108,6 +108,63 @@ mod tests {
         );
     }
 
+    /// Keine Panik über die Schnittstelle: jede Eingabe ergibt ein Ergebnis oder einen Fehler.
+    #[test]
+    fn odd_input_never_panics() {
+        let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
+        let configs = [
+            "null",
+            "[]",
+            "\"x\"",
+            "1e400",
+            "{}",
+            deep.as_str(),
+            r#"{"sites": null}"#,
+            r#"{"sites": [null, 1, {"id": 5}]}"#,
+            r#"{"sites": [{"id": "a", "name": "A", "floors": ["eg", "eg"], "areas": ["eg", "hof"], "mode": "direct"},
+                          {"id": "a", "name": "", "floors": ["eg"], "users": ["u", "u"]}], "general": {"domains": []}}"#,
+        ];
+        let registries = [
+            "{}",
+            "null",
+            REGISTRY,
+            r#"{"entities": [{"entity_id": "x"}], "devices": [{"id": "d", "parent_device_id": "d"}],
+                "floors": [{"floor_id": "eg", "name": "EG", "level": 99999999999}]}"#,
+        ];
+        for config in configs {
+            let _ = sites_normalize(config);
+            for registry in registries {
+                let _ = sites_resolve(config, registry);
+                let _ = sites_diagnose(config, registry);
+                let _ = migrate_v04(config, registry);
+            }
+        }
+        // 0.4: jede Form an jeder Stelle
+        for v in [
+            json!(null),
+            json!(true),
+            json!(-1.5),
+            json!("x"),
+            json!([]),
+            json!({}),
+            json!([null, 1, "a", {}, [[]]]),
+        ] {
+            let old = json!({
+                "wetter": v, "aussentemperatur": v, "favoriten_label": v, "plaene": v,
+                "standorte": [v, {"id": v, "name": v, "icon": v, "etagen": v, "bereiche": v, "bereiche_titel": v, "entwurf": v},
+                              {"etagen": [v, {"id": v, "name": v}], "bereiche": [v]}],
+                "benutzer": [v, {"id": v, "name": v, "standorte": v, "entwurf": v}, {"name": "x", "standorte": [v]}],
+                "versorgung": [v, {"id": v, "art": "strom", "name": v, "standorte": v, "messung": v, "geplant": v,
+                                   "netz": v, "netz_umkehren": v, "leistung": v, "solar": v, "solar_heute": v,
+                                   "verbrauch_heute": v, "bezug_heute": v, "einspeisung_heute": v, "versorgt": v},
+                               {"art": v, "standorte": [v], "versorgt": [v, {"standort": v, "name": v, "leistung": v}]}]
+            });
+            let registry = r#"{"users": [{"id": "u", "name": null}, {"id": "x", "name": "X"}]}"#;
+            assert!(migrate_v04(&old.to_string(), registry).is_ok(), "{old}");
+            assert!(migrate_v04(&old.to_string(), REGISTRY).is_ok(), "{old}");
+        }
+    }
+
     #[test]
     fn migrate_format() {
         let out = value(

@@ -182,7 +182,8 @@ pub(crate) fn event(env: &Env, date: Date, event: SunEvent) -> Option<i64> {
     time_of_transit(env, solar_date(env, date), zenith, rising)
 }
 
-/// Sonnenhöhe ohne Refraktion (astral `elevation(..., with_refraction=False)`).
+/// Sonnenhöhe mit Refraktion wie das Attribut `elevation` von `sun.sun` (astral `elevation(observer, t)`,
+/// `with_refraction=True`; die Höhe des Beobachters zählt dort nicht).
 pub(crate) fn elevation(env: &Env, t: i64) -> f64 {
     let jc = jcentury(t as f64 / DAY_MS + JD_UNIX_EPOCH);
     let utc_minutes = t.rem_euclid(86_400_000) as f64 / 60_000.0;
@@ -193,7 +194,8 @@ pub(crate) fn elevation(env: &Env, t: i64) -> f64 {
         sun_declination(jc).to_radians(),
     );
     let csz = (lat.sin() * dec.sin() + lat.cos() * dec.cos() * hour_angle.cos()).clamp(-1.0, 1.0);
-    90.0 - csz.acos().to_degrees()
+    let zenith = csz.acos().to_degrees();
+    90.0 - (zenith - refraction_at_zenith(zenith))
 }
 
 /// Abtastschritt für die Suche nach dem Kreuzen einer Sonnenhöhe.

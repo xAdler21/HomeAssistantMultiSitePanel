@@ -38,8 +38,12 @@ pub fn resolve(config: &SitesConfig, registry: &Registry) -> BTreeMap<String, Re
                     }
                 }
             }
+            // ein Bereich einer eigenen Etage steht schon in deren Subview, nicht noch einmal unter „Außen“
+            let own = r.areas.len();
             for area in &site.areas {
-                if registry.areas.iter().any(|a| &a.area_id == area) {
+                if registry.areas.iter().any(|a| &a.area_id == area)
+                    && !r.areas[..own].contains(area)
+                {
                     push_unique(&mut r.extra_areas, area);
                     push_unique(&mut r.areas, area);
                 }
@@ -81,6 +85,19 @@ mod tests {
         assert_eq!(r.floors, ["og", "eg"]);
         assert_eq!(r.areas, ["bad", "kueche", "hof"]);
         assert_eq!(r.extra_areas, ["hof"]);
+    }
+
+    #[test]
+    fn extra_areas_without_own_floors() {
+        // Ein Bereich einer eigenen Etage ist kein zusätzlicher Bereich, sonst stünde er im Dashboard doppelt
+        // (Etagen-Subview und Sektion „Außen“). Ein Bereich einer fremden Etage bleibt zusätzlich.
+        let config: SitesConfig = serde_json::from_value(serde_json::json!({
+            "sites": [{"id": "haus", "name": "Haus", "floors": ["eg"], "areas": ["kueche", "hof", "bad"]}]
+        }))
+        .unwrap();
+        let r = &resolve(&config, &registry())["haus"];
+        assert_eq!(r.areas, ["kueche", "hof", "bad"]);
+        assert_eq!(r.extra_areas, ["hof", "bad"]);
     }
 
     #[test]

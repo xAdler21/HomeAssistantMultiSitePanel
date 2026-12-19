@@ -5,9 +5,10 @@
   "scripts": {
     "build": "node build.mjs",
     "build:wasm": "node build.mjs --wasm-only",
+    "dev": "node dev/server.mjs",
     "lint": "eslint .",
     "typecheck": "tsc -p .",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test \"src/**/*.test.ts\" \"dev/**/*.test.ts\""
   },
   "dependencies": {
     "@xyflow/react": "^13.1.0",

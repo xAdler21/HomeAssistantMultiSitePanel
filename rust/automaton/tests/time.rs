@@ -282,3 +282,20 @@ fn next_wakeup_takes_the_earliest_of_window_timer_and_button() {
         "dann der Start des Fensters"
     );
 }
+
+#[test]
+fn sunset_after_the_fixed_end_leaves_the_outdoor_light_off() {
+    // Juni: Sonnenuntergang 21:2x nach dem Ende 21:00 → an dem Tag kein Fenster (nicht fast 24 h an).
+    let sunset = json!({"kind": "sun", "event": "sunset"});
+    let c = window(sunset, at("21:00"), json!([0, 1, 2, 3, 4, 5, 6]));
+    let now = local("2026-06-21T12:00");
+    let (e, out) = start(c.clone(), states(&[]), now);
+    assert!(!value(&e, "c", "w") && !value(&e, "c", "l"));
+    assert_eq!(
+        out.next_wakeup,
+        Some(now + 8 * DAY),
+        "kein Wechsel in 8 Tagen: danach neu prüfen"
+    );
+    let (e, _) = start(c, states(&[]), local("2026-06-21T23:00"));
+    assert!(!value(&e, "c", "w"));
+}

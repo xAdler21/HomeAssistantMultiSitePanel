@@ -428,6 +428,44 @@ fn wrong_values_and_time_windows() {
 }
 
 #[test]
+fn too_short_pulses_are_warned_and_raised_by_normalize() {
+    // Impulse unter 0,1 s (auch 0) wären nie sichtbar; Verzögerungen dürfen 0 s sein, Bruchteile sind erlaubt.
+    let c = circuit(
+        "c",
+        vec![
+            node("b", "button", json!({"duration_s": 0})),
+            node("p", "timer", json!({"mode": "pulse", "duration_s": 0.05})),
+            node("d", "timer", json!({"mode": "delay", "duration_s": 0})),
+            node("ok", "button", json!({"duration_s": 0.5})),
+        ],
+        vec![],
+    );
+    let short: Vec<(String, Option<String>)> = issues(&c)
+        .into_iter()
+        .filter(|i| i.code == "pulse_too_short")
+        .inspect(|i| assert_eq!(i.level, Level::Warning))
+        .map(|i| (i.path, i.node))
+        .collect();
+    assert_eq!(
+        short,
+        [
+            ("nodes[0].config.duration_s".to_string(), Some("b".into())),
+            ("nodes[1].config.duration_s".to_string(), Some("p".into())),
+        ]
+    );
+    assert!(codes(&c).is_empty(), "nur Warnungen");
+
+    let n = normalize(typed(&c)).unwrap();
+    let durations: Vec<&Value> = n.nodes.iter().map(|x| &x.config["duration_s"]).collect();
+    assert_eq!(
+        durations,
+        [&json!(0.1), &json!(0.1), &json!(0), &json!(0.5)]
+    );
+    assert_eq!(normalize(n.clone()).unwrap(), n, "idempotent");
+    assert!(validate(&n).iter().all(|i| i.code != "pulse_too_short"));
+}
+
+#[test]
 fn open_inputs_are_warnings() {
     let c = circuit(
         "c",

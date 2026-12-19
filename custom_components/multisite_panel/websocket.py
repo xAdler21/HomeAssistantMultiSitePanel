@@ -19,7 +19,7 @@ from .corecall import CoreError, call
 from .data import MultisiteData, loaded_data
 from .diagnostics import async_diagnose
 from .energy import async_balance, ems_entities
-from .registry import registry_snapshot
+from .registry import async_registry_with_users, registry_snapshot
 from .sites import async_save_sites
 
 type Handler = Callable[[HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], MultisiteData], Any]
@@ -167,7 +167,7 @@ async def ws_import(
     issues: list[Any] = []
     if msg["source"] == "v04":
         content = content.get("config", content)
-        result = call(data.core.migrate_v04, content, registry_snapshot(hass))
+        result = call(data.core.migrate_v04, content, await async_registry_with_users(hass))
         issues = result.get("issues", [])
         content = {**result, "automaton": []}
     energy: dict[str, Any] = call(data.core.energy_normalize, content.get("energy") or {})

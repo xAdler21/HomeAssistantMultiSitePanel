@@ -65,3 +65,21 @@ async def test_no_import_without_old_config(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert entry.runtime_data.sites["sites"] == []
     assert ir.async_get(hass).async_get_issue(DOMAIN, "import_v04") is None
+
+
+async def test_import_maps_user_rules(
+    hass: HomeAssistant, hass_storage: dict[str, Any], hass_admin_user: Any
+) -> None:
+    gast = await hass.auth.async_create_user("Gast")
+    old = {**OLD, "benutzer": [{"id": gast.id, "standorte": ["birkenweg"]}]}
+    hass_storage[STORE_V04] = {"version": 1, "minor_version": 1, "key": STORE_V04, "data": {"config": old}}
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    sites = {s["id"]: s for s in entry.runtime_data.sites["sites"]}
+    # Gast sieht nur den Birkenweg, alle anderen Benutzer alles
+    assert hass_admin_user.id in sites["lindenstrasse"]["users"]
+    assert gast.id not in sites["lindenstrasse"]["users"]
+    assert sites["birkenweg"]["users"] == []

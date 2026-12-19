@@ -42,7 +42,7 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 | Funktion | Eingabe | Ausgabe |
 |---|---|---|
 | `sites_normalize(config)` | `SitesConfig` | `SitesConfig` (normalisiert) oder Fehler mit Issues |
-| `sites_resolve(config, registry)` | `SitesConfig`, `Registry` | `{site_id: {"floors": [floor_id], "areas": [area_id], "extra_areas": [area_id]}}` |
+| `sites_resolve(config, registry)` | `SitesConfig`, `Registry` | `{site_id: {"floors": [floor_id], "areas": [area_id], "extra_areas": [area_id]}}`; `extra_areas` = Bereiche aus `areas`, die nicht schon über eine eigene Etage dazugehören |
 | `sites_diagnose(config, registry)` | dito | `[Issue]` (leere Standorte, unbekannte Etagen/Bereiche, doppelte Zuordnung) |
 | `strategy_generate(input)` | `StrategyInput` | Lovelace-Dashboard-Konfiguration (JSON) |
 | `migrate_v04(old, registry)` | alte `config` aus `.storage/multisite_panel.config`, `Registry` | `{"sites": SitesConfig, "energy": EnergyConfig, "plans": [..], "issues": [Issue]}` |
@@ -51,7 +51,7 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 // SitesConfig (Store multisite_panel.sites, Version 1)
 {
   "sites": [{
-    "id": "firma",                 // [a-z0-9_]+, eindeutig
+    "id": "firma",                 // [a-z0-9_]+, eindeutig, nicht start/orte/strom/waerme, nicht nur Ziffern (reserved_id)
     "name": "Firma",
     "icon": "mdi:domain",          // Standard mdi:home
     "image": null,                 // Bild-Datei (Upload wie in 0.4) oder null
@@ -80,28 +80,43 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
   "devices":  [{"id": "d1", "area_id": "a1"|null, "via_device_id": null, "parent_device_id": null, "name": "…"}],
   "areas":    [{"area_id": "a1", "name": "Küche", "floor_id": "f1"|null, "labels": [], "icon": null}],
   "floors":   [{"floor_id": "f1", "name": "EG", "level": 0, "icon": null}],
-  "labels":   [{"label_id": "favorit", "name": "Favorit"}]
+  "labels":   [{"label_id": "favorit", "name": "Favorit"}],
+  "users":    [{"id": "…", "name": "…"|null}]   // optional, aktive echte Benutzer; nur migrate_v04
 }
 
-// StrategyInput
+// StrategyInput – alle Felder optional, config muss normalisiert sein
 { "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": true},
-  "options": {"navbar": false, "energy": true} }
+  "options": {"navbar": false, "energy": true}, "energy": EnergyConfig|null, "language": "de"|"en"|null }
 ```
 
 Regeln der Strategie (Plan 5.2): Domains aus `general.domains`; ausgeschlossen sind versteckte und
 deaktivierte Entitäten, `entity_category` config/diagnostic und das Label `general.hide_label`. Der Bereich
 kommt von der Entität, sonst vom Gerät, sonst vom übergeordneten Gerät (`parent_device_id`, Child Devices
-ab HA 2026.11, eine Ebene; wie `getEntityAreaId` im HA-Frontend). `via_device_id` (Hub) vererbt keinen Bereich. Sortierung nach Domain-Reihenfolge, dann Name. Views: `start`, je Standort `<site>`, je Etage
-`<site>-<floor>` (Subview), `strom`, `waerme`. `users` → `visible: [{user: id}]`. Ausgabe nur normale Karten
-(`tile`, `heading`, `statistics-graph`, …) und `custom:multisite-*`.
+ab HA 2026.11, eine Ebene; wie `getEntityAreaId` im HA-Frontend). `via_device_id` (Hub) vererbt keinen Bereich.
+Sortierung nach Domain-Reihenfolge, dann Name auf Deutsch (Groß/klein egal, ä/ö/ü wie a/o/u, ß wie ss),
+Gleichstand nach Originaltext, dann entity_id; leerer Name = Teil der Entitäts-ID. Views: `start`, `orte`
+(alle Standortkarten), je Standort `<site>`, je Etage `<site>-<floor>` (Subview), `strom`, `waerme`.
+Standorte mit `draft: true` (aus 0.4 `entwurf`) fehlen im Dashboard. `users` → `visible: [{user: id}]`.
+Ausgabe nur normale Karten (`tile`, `heading`, `statistics-graph`, …) und `custom:multisite-*`; eigene Karten
+tragen den View-Pfad im Feld `view` (`multisite-site-card {site, view}`, `multisite-floor-card {site, floor,
+view}`) und navigieren relativ.
+
+Übernahme aus 0.4 (`migrate_v04`, Einzelheiten in `rust/sites/src/migrate.rs`): `standorte` → `sites` (IDs
+werden bei Bedarf umbenannt, Warnung `site_id_changed`; Etagen nach ID oder Name; eine Etage nur beim ersten
+Standort; `entwurf` → `draft: true`). `wetter`, `aussentemperatur`, `favoriten_label` → `general`.
+`benutzer` → `sites[].users` (genau, wenn `registry.users` mitkommt, sonst Warnung `users_review`).
+`versorgung` → Energie-Knoten `meter` je Anschluss, PV als `<id>_pv` dahinter, `versorgt` → `building`; alle
+Knoten `review: true`; `internet`/`sonstiges` werden übersprungen. `plaene` → `plans`. Alles andere wird
+verworfen und als `dropped_keys` gemeldet (auch `favoriten` und `ausblenden`: 1.0 arbeitet nur mit Labels).
 
 ### 2.2 Energie (`msp_energy`)
 
 | Funktion | Eingabe | Ausgabe |
 |---|---|---|
-| `energy_normalize(config)` | `EnergyConfig` | `EnergyConfig` oder Fehler (Zyklen, unbekannte Knoten, falsches Medium an einer Kante) |
+| `energy_normalize(config)` | `EnergyConfig` | `EnergyConfig` oder Fehler (Zyklen, unbekannte Knoten, Kante auf sich selbst, ungültige/doppelte IDs, Heizanlage ohne Kessel-Knoten); anderes Medium an einer Kante ist nur eine Warnung |
+| `energy_diagnose(config)` | `EnergyConfig` | `[Issue]` (Fehler und Warnungen); scheitert nur an kaputtem JSON |
 | `energy_flow(config, values, filter)` | `EnergyConfig`, `{node_id: Watt|null}`, `{"medium": str, "site": str|null}` | `Flow` |
-| `energy_layout(config, filter)` | dito | `{"nodes": {node_id: {"x": f64, "y": f64, "layer": u32}}, "width": f64, "height": f64}` |
+| `energy_layout(config, filter)` | dito | `{"nodes": {node_id: {"x": f64, "y": f64, "layer": u32}}, "width": f64, "height": f64}`; Hand-Positionen auf x, y ≥ 0 begrenzt |
 | `energy_balance(config, sums, previous, filter)` | `EnergyConfig`, `{node_id: {"in": kWh|null, "out": kWh|null}}` ×2 | `Balance` |
 | `heating_templates()` | – | Vorlagen `ems_esp`, `generic` mit ihren Werten |
 | `ems_suggest(entities)` | `[{"entity_id", "name", "device_name", "unit"}]` | `{"systems": [{"mapping": {key: entity_id}, "circuits": [...], "score": f64}]}` |
@@ -117,13 +132,19 @@ ab HA 2026.11, eine Ebene; wie `getEntityAreaId` im HA-Frontend). `via_device_id
 // Flow
 { "nodes": {id: {"power": W|null, "measured": bool, "status": "ok"|"planned"|"none"|"estimated"|"partial"|"unavailable"}},
   "edges": [{"from", "to", "power": W|null, "direction": 1|-1|0}],
-  "rest":  [{"parent": id, "power": W}] }   // „nicht erfasst“ = Eltern − Summe gemessener Kinder, nur wenn Eltern gemessen
+  "rest":  [{"parent": id, "power": W}] }   // „nicht erfasst“ = Eltern − Summe bekannter Kinder, nur wenn Eltern einen Wert hat;
+                                            // gezeigt, wenn ein Kind unbekannt ist oder |Rest| > max(1 % der Eltern, 5 W)
 
-// Balance
+// Balance – Summen nur für measurement full/partial/estimated (none/planned: in/out/previous_in = null)
 { "nodes": {id: {"in": kWh|null, "out": kWh|null, "untracked": kWh|null, "complete": bool,
                  "previous_in": kWh|null, "change_pct": f64|null}},
-  "total": {"in", "out"} }
+  "total": {"in", "out"} }   // untracked nur, wenn alle Kinder einen Wert haben und |Rest| > max(1 %, 0,05 kWh)
 ```
+
+Filter: genau ein Medium (Pflicht); eine Liste, ein fehlendes oder unbekanntes Medium oder `null` ergeben
+`invalid_filter`. Mit `site` enthält die Ansicht die Knoten des Standorts, ihre Nachkommen ohne eigenen
+Standort (z. B. Heizkreis unter dem Kessel) und alle Vorfahren davon; Rest und Vollständigkeit werden über
+das ganze Medium gerechnet.
 
 Woher die Summen kommen, entscheidet das Backend (Recorder-Statistik Typ `change` über den Zeitraum, siehe
 `energy.py`); der Kern rechnet nur.
@@ -134,7 +155,7 @@ Woher die Summen kommen, entscheidet das Backend (Recorder-Statistik Typ `change
 |---|---|
 | `automaton_catalog()` | `[BlockDef]`: `type`, `category` (input/logic/memory/output/note), `inputs`/`outputs` (Ports), `fields` (Formular), `label`/`description` (de, en) |
 | `automaton_normalize(circuit)` | `Circuit` normalisiert, Fehler bei kaputter Struktur |
-| `automaton_validate(circuit)` | `[Issue]` (Zyklus, offener Pflicht-Eingang, unbekannter Typ, Ausgang ohne Ziel …) |
+| `automaton_validate(circuit)` | `[Issue]` (Zyklus, offener Pflicht-Eingang, unbekannter Typ, Ausgang ohne Ziel …; Warnungen `input_open`, `pulse_too_short`) |
 | `automaton_simulate(circuit, scenario, env)` | Zeitleiste: `[{"t": ms, "nodes": {id: bool}, "edges": {id: bool}, "actions": [Action]}]` |
 | `time_window_preview(config, env, from_ms, days)` | `[{"on": ms, "off": ms}]` |
 | `Engine` (Klasse) | siehe unten |
@@ -175,7 +196,7 @@ Engine (`Engine(env)` in Python, `new Engine(env)` in JS):
 | `press(circuit_id, node_id, now)` | virtueller Tastendruck (Dienst `automaton_trigger_button`) |
 | `advance(now)` | fällige Zeitpunkte abarbeiten (Timer, Zeitfenster, Sonne, Impulse) |
 | `entities()` | `[entity_id]`, die das Backend beobachten muss |
-| `snapshot()` | zu speichernder Zustand (Latch, laufende Timer mit Deadline) |
+| `snapshot()` | zu speichernder Zustand (Latch, laufende Timer mit Deadline, Entitäten mit Hysterese); je Knoten `type`, `value`, `inputs` und `pending` (leer = weggelassen) |
 | `values(circuit_id)` | `{"enabled", "nodes": {id: bool}, "edges": {id: bool}, "errors": [..]}` |
 
 Semantik (verbindlich, Plan 8.4) und die Festlegungen dazu:
@@ -188,20 +209,41 @@ Semantik (verbindlich, Plan 8.4) und die Festlegungen dazu:
 3. Keine Zyklen (Validator). Gatter ohne Eingang sind aus (alle Modi, wie im Spiel). `xor` = ungerade
    Anzahl an, `xnor` = gerade Anzahl an (bei ≥ 1 Eingang). `not` ohne Eingang ist aus, sonst `!(oder aller Eingänge)`.
 4. Ausgänge handeln nur bei Signalwechsel. `on_start: none` (Standard): beim Laden wird der berechnete
-   Wert still übernommen; `sync`: einmal die passende Aktion.
+   Wert still übernommen; `sync`: einmal die passende Aktion, bei `load`, `upsert` (Speichern im Editor) und
+   `set_enabled(true)`. `notify_out` hat kein `on_start`.
 5. `timer`: `delay` verschiebt jeden Wechsel um X (Warteschlange), `on_delay`, `off_delay`, `pulse`
    (steigende Flanke → X lang an, erneute Flanke verlängert). Laufende Timer stehen mit Deadline im Snapshot.
+   `duration_s` darf Bruchteile haben; für `pulse` und `button` mindestens 0,1 s (normalize hebt an, validate
+   warnt, die Engine erzwingt es auch für alte Schaltpläne). Bei `delay`/`on_delay`/`off_delay` schaltet 0 s
+   im selben Durchgang.
 6. `latch`: steigende Flanke an `set` → an, an `reset` → aus, an `toggle` → umschalten; `reset` gewinnt
    bei gleichzeitigen Flanken. Zustand im Snapshot.
 7. `time_window`: an, wenn der letzte Start (an einem erlaubten Wochentag, Wochentag = Tag des Starts) vor
    jetzt liegt und das dazugehörige Ende noch nicht erreicht ist. Start/Ende: `{"kind":"time","time":"HH:MM"}`
-   oder `{"kind":"sun","event":"sunrise|sunset|dawn|dusk","offset_min":±n}`. Ende ≤ Start ⇒ über Mitternacht.
+   oder `{"kind":"sun","event":"sunrise|sunset|dawn|dusk","offset_min":±n}`.
+   Ob ein Fenster über Mitternacht geht, steht je Konfiguration fest: Start und Ende werden am 20. März
+   (Tagundnachtgleiche) des Startjahres in Ortszeit verglichen, Ende ≤ Start ⇒ „über Mitternacht“, sonst
+   „gleicher Tag“ (fehlt dort ein Sonnenereignis, nur jenseits ~84° Breite: „gleicher Tag“).
+   „Gleicher Tag“: liegt das Ende an einem Tag nicht nach dem Start oder fehlt ein Ereignis (Polartag/-nacht),
+   gibt es an dem Tag kein Fenster (Sonnenuntergang–21:00 im Juni: kein Fenster). „Über Mitternacht“: Ende am
+   Folgetag; fehlt es dort, endet das Fenster um 24:00 des Starttags; liegt es nicht nach dem Start oder mehr
+   als 24 h (Ortszeit) danach, gibt es kein Fenster. Fehlt der Start, gibt es kein Fenster. Wochentag eines
+   Sonnenereignisses ± Versatz = Tag des Ereignisses (Sonnentag, dessen Mittag auf das Ortsdatum fällt).
    Nicht existierende Ortszeiten (Sommerzeit) werden nach vorn verschoben, doppelte nehmen das erste Vorkommen.
+   Sonnenhöhe (Block `sun`) wie im Attribut `elevation` von `sun.sun` (astral, mit Refraktion, ohne
+   Beobachterhöhe); genau auf der Schwelle zählt als „darunter“.
 8. `entity`: `mode` = `on_like` (on/open/home/playing/unlocked/heat/…), `equals` (`value`), `above`/`below`
    (`threshold`, `hysteresis`, optional `attribute`). `on_unavailable`: `keep` (letzter Wert) | `off`.
-9. `button`: jeder Zustandswechsel der Entität (außer von/zu unavailable/unknown) → Impuls `duration_s`.
+   Mit Hysterese > 0 steht der letzte Wert im Snapshot (`{"type":"entity","value":b}`); beim Laden entscheidet
+   er im Band und dient als letzter Wert für `keep`; ohne gespeicherten Wert ist es im Band aus. `upsert`
+   behält ihn, wenn ID, Typ und Konfiguration des Knotens gleich bleiben.
+9. `button`: Druck = Wechsel des Zustandstexts zwischen zwei Werten → Impuls `duration_s`; bei den Domains
+   `event`, `button`, `input_button` zählt auch unknown → Wert (erster Druck). Kein Druck: von/zu
+   unavailable, zu unknown, nur Attribute geändert, Entität neu oder entfernt.
 10. Deaktivierter Schaltplan: Werte laufen weiter, `actions` bleibt leer, `changes` wird gemeldet.
 11. Fehler isoliert: ungültiger Schaltplan wird nicht geladen (Fehler in `errors`), die anderen laufen.
+12. Robust: Zeiten (`now`, Szenario, Deadlines im Snapshot) sind beliebige i64 aus JSON; an den Grenzen
+    rechnet die Engine gesättigt. Über die Schnittstelle ist kein Panic erreichbar.
 
 ## 3. Integration (Python)
 

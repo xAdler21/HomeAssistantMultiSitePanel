@@ -227,9 +227,10 @@ fn sensoren_aus_den_werten() {
         ]
     }));
     assert_valid(&r);
+    // `verbrauch_heute` enthält mit PV den Eigenverbrauch: kein Bezug, nicht übernommen
     assert_eq!(
         node(&r, "strom1")["sensors"],
-        json!({"power": "sensor.netz", "power_invert": true, "energy_in": "sensor.verbrauch",
+        json!({"power": "sensor.netz", "power_invert": true, "energy_in": null,
                "energy_out": "sensor.einspeisung", "soc": null})
     );
     assert_eq!(node(&r, "strom1")["measurement"], json!("full"));
@@ -240,6 +241,8 @@ fn sensoren_aus_den_werten() {
         (json!("pv"), json!("sensor.pv"))
     );
     assert_eq!(pv["sensors"]["energy_out"], json!("sensor.pv_heute"));
+    // PV hängt wie im Energiemodell hinter dem Zähler und speist ein (Erzeugung positiv → umkehren)
+    assert_eq!(pv["sensors"]["power_invert"], json!(true));
     let halle = node(&r, "strom1_halle");
     assert_eq!(halle["sensors"]["power"], json!("sensor.halle"));
     assert_eq!(halle["sensors"]["energy_in"], json!("sensor.halle_heute"));
@@ -256,7 +259,7 @@ fn sensoren_aus_den_werten() {
         r.energy["edges"]
             .as_array()
             .unwrap()
-            .contains(&json!({"from": "strom1_pv", "to": "strom1"}))
+            .contains(&json!({"from": "strom1", "to": "strom1_pv"}))
     );
     // Netz mit Vorzeichenumkehr ersetzt die Gesamtleistung
     assert!(!r.energy.to_string().contains("sensor.last"));
@@ -279,6 +282,7 @@ fn sensoren_aus_den_werten() {
     assert_eq!(
         codes(&r.issues),
         [
+            ("sensor_skipped", "versorgung[0]"),
             ("draft", "versorgung[0].versorgt[0]"),
             ("unknown_site", "versorgung[0].versorgt[2].standort"),
             ("supply_skipped", "versorgung[3]"),
@@ -286,10 +290,11 @@ fn sensoren_aus_den_werten() {
             ("dropped_keys", "versorgung"),
         ]
     );
+    assert!(r.issues[0].message.contains("sensor.verbrauch"));
     assert!(
-        r.issues[4].message.ends_with(": status"),
+        r.issues[5].message.ends_with(": status"),
         "{}",
-        r.issues[4].message
+        r.issues[5].message
     );
 }
 
@@ -324,6 +329,9 @@ fn standorte_ids_etagen_bereiche_entwuerfe() {
     );
     assert_eq!(s[0].floors, ["eg", "keller"]);
     assert_eq!(s[0].areas, ["hof", "aussen"]);
+    // ohne bereiche_titel zeigte 0.4 „Weitere Bereiche“; ohne Bereiche gilt der Standard von 1.0
+    assert_eq!(s[0].areas_title, "Weitere Bereiche");
+    assert_eq!(s[1].areas_title, "Außen");
     assert_eq!(s[0].extra["draft"], json!(true));
     assert_eq!(s[1].name, "haus_1");
     assert_eq!(s[1].floors, ["og"]);
@@ -407,4 +415,137 @@ fn leere_oder_kaputte_eingabe() {
     let r = run(json!({"standorte": {"id": "a", "name": "A"}, "favoriten_label": "Wichtig"}));
     assert_eq!(r.sites.sites[0].id, "a");
     assert_eq!(r.sites.general.favorite_label, "wichtig");
+    // „Wichtig“ im Standort nutzt dasselbe Label wie die Favoriten (wie die Standardwerte)
+    assert_eq!(r.sites.sites[0].important_label.as_deref(), Some("wichtig"));
+}
+
+#[test]
+fn reservierte_ids() {
+    // Pfade fester Views und reine Ziffern sind als Standort-ID verboten: umbenennen, Verweise folgen
+    let r = run(json!({
+        "standorte": [{"id": "start", "name": "Start"}, {"id": "Orte"}, {"id": 7, "name": "Sieben"}],
+        "versorgung": [{"id": "gas", "art": "gas", "standorte": ["start", 7]}],
+        "benutzer": [{"id": "u1", "standorte": ["Orte"]}]
+    }));
+    assert_valid(&r);
+    let ids: Vec<&str> = r.sites.sites.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["standort_start", "standort_orte", "standort_7"]);
+    assert_eq!(r.sites.sites[1].name, "Orte");
+    assert_eq!(r.sites.sites[1].users, ["u1"]);
+    assert_eq!(
+        node(&r, "gas_standort_start")["site"],
+        json!("standort_start")
+    );
+    assert_eq!(node(&r, "gas_standort_7")["site"], json!("standort_7"));
+    assert_eq!(
+        codes(&r.issues),
+        [
+            ("site_id_changed", "standorte[0].id"),
+            ("site_id_changed", "standorte[1].id"),
+            ("site_id_changed", "standorte[2].id"),
+            ("users_review", "benutzer"),
+        ]
+    );
+    assert_eq!(
+        r.issues[0].message,
+        "ID „start“ wird zu „standort_start“ (nur a–z, 0–9 und _, eindeutig, nicht reserviert)"
+    );
+}
+
+#[test]
+fn pv_hinter_dem_zaehler() {
+    // Ohne Netzleistung ist `leistung` (bzw. `verbrauch_heute`) bei PV der Verbrauch samt Eigenverbrauch und
+    // passt nicht als Zählerwert; ohne PV ist es dasselbe wie der Bezug und bleibt.
+    let r = run(json!({"versorgung": [
+        {"id": "halle", "art": "strom", "name": "Halle", "leistung": "sensor.halle_last", "solar": "sensor.halle_pv",
+         "verbrauch_heute": "sensor.halle_verbrauch", "einspeisung_heute": "sensor.halle_einspeisung"},
+        {"id": "schuppen", "art": "strom", "name": "Schuppen", "leistung": "sensor.schuppen_last",
+         "verbrauch_heute": "sensor.schuppen_verbrauch"},
+        {"id": "dach", "art": "strom", "name": "Dach", "netz": "sensor.dach_netz", "leistung": "sensor.dach_last",
+         "solar_heute": "sensor.dach_pv_heute", "bezug_heute": "sensor.dach_bezug", "verbrauch_heute": "sensor.dach_verbrauch"}
+    ]}));
+    assert_valid(&r);
+    assert_eq!(
+        node(&r, "halle")["sensors"],
+        json!({"power": null, "power_invert": false, "energy_in": null,
+               "energy_out": "sensor.halle_einspeisung", "soc": null})
+    );
+    assert_eq!(
+        node(&r, "halle_pv")["sensors"],
+        json!({"power": "sensor.halle_pv", "power_invert": true, "energy_in": null, "energy_out": null, "soc": null})
+    );
+    assert_eq!(
+        node(&r, "schuppen")["sensors"]["power"],
+        json!("sensor.schuppen_last")
+    );
+    assert_eq!(
+        node(&r, "schuppen")["sensors"]["energy_in"],
+        json!("sensor.schuppen_verbrauch")
+    );
+    assert_eq!(
+        node(&r, "dach")["sensors"]["power"],
+        json!("sensor.dach_netz")
+    );
+    assert_eq!(
+        node(&r, "dach")["sensors"]["energy_in"],
+        json!("sensor.dach_bezug")
+    );
+    // PV nur mit Tageswert: keine Leistung, also nichts umzukehren
+    assert_eq!(
+        node(&r, "dach_pv")["sensors"],
+        json!({"power": null, "power_invert": false, "energy_in": null, "energy_out": "sensor.dach_pv_heute", "soc": null})
+    );
+    assert_eq!(
+        r.energy["edges"],
+        json!([{"from": "halle", "to": "halle_pv"}, {"from": "dach", "to": "dach_pv"}])
+    );
+    assert_eq!(codes(&r.issues), [("sensor_skipped", "versorgung[0]")]);
+    assert_eq!(
+        r.issues[0].message,
+        "Anschluss „Halle“: sensor.halle_last, sensor.halle_verbrauch zählen mit PV den Eigenverbrauch mit \
+         und passen nicht zum Zähler: nicht übernommen, bitte Netzleistung und Bezug eintragen"
+    );
+}
+
+#[test]
+fn sichtfilter_mit_benutzerliste() {
+    // 0.4: eine Regel mit Standorten beschränkt ihren Benutzer, alle anderen sehen alles; erkannt wurde der
+    // Benutzer an der ID oder am Namen (das Beispiel in legacy/beispiel nutzt nur den Namen), die erste Regel gilt.
+    let mut registry = registry();
+    registry.users = serde_json::from_value(json!([
+        {"id": "u_erika", "name": "Erika Beispiel"}, {"id": "u_max", "name": "Max Mustermann"},
+        {"id": "u_gast", "name": null}
+    ]))
+    .unwrap();
+    let r = migrate_v04(
+        json!({
+            "standorte": [{"id": "firma", "name": "Firma"}, {"id": "haus", "name": "Haus"}, {"id": "birke", "name": "Birke"}],
+            "benutzer": [
+                {"name": "max mustermann", "standorte": ["firma"]},
+                {"id": "u_gast", "standorte": ["firma", "birke"]},
+                {"name": "Max Mustermann", "standorte": ["haus"]},
+                {"name": "Unbekannt", "standorte": ["haus"]},
+                {"id": "u_alt", "standorte": ["haus"]}
+            ]
+        }),
+        &registry,
+    );
+    assert_valid(&r);
+    let users: Vec<&[String]> = r.sites.sites.iter().map(|s| s.users.as_slice()).collect();
+    assert_eq!(
+        users,
+        [
+            &[][..],
+            &["u_erika".to_string()][..],
+            &["u_erika".to_string(), "u_gast".to_string()][..]
+        ]
+    );
+    assert_eq!(
+        codes(&r.issues),
+        [
+            ("user_without_id", "benutzer[3]"),
+            ("users_review", "benutzer")
+        ]
+    );
+    assert!(r.issues[0].message.contains("„Unbekannt“"));
 }

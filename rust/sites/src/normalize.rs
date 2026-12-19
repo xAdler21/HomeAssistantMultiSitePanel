@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use msp_common::Issue;
 
-use crate::model::{SiteMode, SitesConfig, default_domains, default_icon};
+use crate::model::{SiteMode, SitesConfig, default_areas_title, default_domains, default_icon};
 
 /// Normalisiert die Konfiguration. Hinweise der Stufe `error` verhindern das Speichern.
 pub fn normalize(mut config: SitesConfig) -> (SitesConfig, Vec<Issue>) {
@@ -27,6 +27,16 @@ pub fn normalize(mut config: SitesConfig) -> (SitesConfig, Vec<Issue>) {
         if !is_id(&site.id) {
             let msg = format!("ID „{}“: nur a–z, 0–9 und _ erlaubt", site.id);
             issues.push(Issue::error("invalid_id", format!("{p}.id"), msg));
+        } else if is_reserved(&site.id) {
+            let msg = if RESERVED_IDS.contains(&site.id.as_str()) {
+                format!("ID „{}“ ist reserviert (Pfad eines festen Views)", site.id)
+            } else {
+                format!(
+                    "ID „{}“ nur aus Ziffern: HA hält sie für eine View-Nummer",
+                    site.id
+                )
+            };
+            issues.push(Issue::error("reserved_id", format!("{p}.id"), msg));
         } else if !ids.insert(site.id.clone()) {
             let msg = format!("ID „{}“ ist doppelt", site.id);
             issues.push(Issue::error("duplicate_id", format!("{p}.id"), msg));
@@ -37,6 +47,9 @@ pub fn normalize(mut config: SitesConfig) -> (SitesConfig, Vec<Issue>) {
                 format!("{p}.name"),
                 "Der Standort braucht einen Namen",
             ));
+        }
+        if site.areas_title.is_empty() {
+            site.areas_title = default_areas_title();
         }
         if site.icon.is_empty() {
             site.icon = default_icon();
@@ -93,6 +106,15 @@ pub fn normalize(mut config: SitesConfig) -> (SitesConfig, Vec<Issue>) {
         issues.push(Issue::warning("default_domains", "general.domains", msg));
     }
     (config, issues)
+}
+
+/// Pfade der festen Views der Dashboard-Strategie; ein Standort mit dieser ID kollidierte mit ihnen.
+pub const RESERVED_IDS: [&str; 4] = ["start", "orte", "strom", "waerme"];
+
+/// Als Standort-ID verboten: feste View-Pfade und reine Ziffern (HA wählt `/<dashboard>/3` auch als
+/// View-Nummer 3, `hui-root.ts`).
+pub fn is_reserved(id: &str) -> bool {
+    RESERVED_IDS.contains(&id) || (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// `[a-z0-9_]+`
@@ -174,6 +196,34 @@ mod tests {
         assert_eq!(c.sites[0].important_label.as_deref(), Some("favorit"));
         assert_eq!(c.sites[0].areas_title, "Außen");
         assert_eq!(c.general.domains.len(), 12);
+        // leerer Titel wie das Symbol: Standardwert statt leerer Überschrift im Dashboard
+        let (c, _) = run(json!({"sites": [{"id": "a", "name": "A", "areas_title": "  "}]}));
+        assert_eq!(c.sites[0].areas_title, "Außen");
+    }
+
+    #[test]
+    fn reserved_ids() {
+        // Pfade der festen Views; reine Ziffern wählt HA als View-Nummer (hui-root: `i === Number(path)`)
+        let (_, issues) = run(json!({"sites": [
+            {"id": "start", "name": "A"}, {"id": "orte", "name": "B"}, {"id": "strom", "name": "C"},
+            {"id": "waerme", "name": "D"}, {"id": "42", "name": "E"}, {"id": "start_2", "name": "F"},
+            {"id": "haus_1", "name": "G"}, {"id": "1a", "name": "H"}
+        ]}));
+        assert_eq!(
+            codes(&issues),
+            [
+                ("reserved_id", "sites[0].id", Level::Error),
+                ("reserved_id", "sites[1].id", Level::Error),
+                ("reserved_id", "sites[2].id", Level::Error),
+                ("reserved_id", "sites[3].id", Level::Error),
+                ("reserved_id", "sites[4].id", Level::Error),
+            ]
+        );
+        assert_eq!(
+            issues[0].message,
+            "ID „start“ ist reserviert (Pfad eines festen Views)"
+        );
+        assert!(is_reserved("waerme") && is_reserved("007") && !is_reserved("start_2"));
     }
 
     #[test]

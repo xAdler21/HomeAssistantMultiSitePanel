@@ -1,33 +1,23 @@
 // Baut den Rust-Kern als WASM und bündelt das Frontend nach custom_components/multisite_panel/frontend/dist.
 // Nur reines JS/WASM (esbuild-wasm): V: ist ein Netzlaufwerk, von dem Windows keine nativen Programme startet.
+// Optionen: --wasm-only (nur WASM), --no-wasm (WASM-Schritt überspringen, src/wasm/pkg muss existieren),
+// --out=<Ordner> (statt dist). dev/server.mjs nutzt bundleOptions für die Vorschau im Speicher.
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild-wasm";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const rust = `${root}rust`;
-const outdir = `${root}custom_components/multisite_panel/frontend/dist`;
-const run = (cmd, args) => execFileSync(cmd, args, { cwd: rust, stdio: ["ignore", "pipe", "inherit"] }).toString();
 
-// 1. Rust → WASM (+ JS-Hülle von wasm-bindgen nach src/wasm/pkg)
-run("cargo", ["build", "-p", "msp_wasm", "--profile", "wasm", "--target", "wasm32-unknown-unknown"]);
-const target = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--no-deps"])).target_directory;
-run("wasm-bindgen", [
-  "--target", "web", "--omit-default-module-path", "--remove-name-section", "--remove-producers-section",
-  "--out-dir", fileURLToPath(new URL("src/wasm/pkg", import.meta.url)),
-  `${target}/wasm32-unknown-unknown/wasm/msp_wasm.wasm`,
-]);
-if (process.argv.includes("--wasm-only")) process.exit(0);
-
-// 2. Bündeln: Karten + Strategie (wird auf jeder Seite geladen, darum klein halten), Panels lazy
-rmSync(outdir, { recursive: true, force: true });
-await esbuild.build({
+/** Karten + Strategie (wird auf jeder Seite geladen, darum klein halten), Panels lazy. */
+export const bundleOptions = (outdir, extraEntries = {}) => ({
   absWorkingDir: fileURLToPath(new URL(".", import.meta.url)),
   entryPoints: {
     multisite: "src/multisite.ts",
     setup: "src/panels/setup/index.ts",
     automaton: "src/panels/automaton/index.ts",
+    ...extraEntries,
   },
   outdir,
   bundle: true,
@@ -42,5 +32,28 @@ await esbuild.build({
   publicPath: "/multisite_panel/dist",
   logLevel: "warning",
 });
-await esbuild.stop?.();
-console.log(`Gebaut nach ${outdir}`);
+
+if (import.meta.main) {
+  const rust = `${root}rust`;
+  const arg = (name) => process.argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
+  const outdir = arg("--out") ? resolve(arg("--out")) : `${root}custom_components/multisite_panel/frontend/dist`;
+  const run = (cmd, args) => execFileSync(cmd, args, { cwd: rust, stdio: ["ignore", "pipe", "inherit"] }).toString();
+
+  // 1. Rust → WASM (+ JS-Hülle von wasm-bindgen nach src/wasm/pkg)
+  if (!process.argv.includes("--no-wasm")) {
+    run("cargo", ["build", "-p", "msp_wasm", "--profile", "wasm", "--target", "wasm32-unknown-unknown"]);
+    const target = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--no-deps"])).target_directory;
+    run("wasm-bindgen", [
+      "--target", "web", "--omit-default-module-path", "--remove-name-section", "--remove-producers-section",
+      "--out-dir", fileURLToPath(new URL("src/wasm/pkg", import.meta.url)),
+      `${target}/wasm32-unknown-unknown/wasm/msp_wasm.wasm`,
+    ]);
+  }
+  if (process.argv.includes("--wasm-only")) process.exit(0);
+
+  // 2. Bündeln
+  rmSync(outdir, { recursive: true, force: true });
+  await esbuild.build(bundleOptions(outdir));
+  await esbuild.stop?.();
+  console.log(`Gebaut nach ${outdir}`);
+}

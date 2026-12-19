@@ -2,10 +2,10 @@
 //!
 //! Fehler (Schaltplan wird nicht geladen): `invalid_id`, `duplicate_id`, `unknown_type`, `bad_config`,
 //! `required`, `no_target`, `invalid_value`, `invalid_config`, `invalid_window`, `unknown_node`,
-//! `unknown_port`, `duplicate_edge`, `cycle`. Warnung: `input_open`.
+//! `unknown_port`, `duplicate_edge`, `cycle`. Warnungen: `input_open`, `pulse_too_short`.
 
-use crate::catalog::{self, BlockCategory, BlockDef, Field, FieldType};
-use crate::model::{Block, Circuit, Node};
+use crate::catalog::{self, BlockCategory, BlockDef, Field, FieldType, MIN_PULSE_S};
+use crate::model::{Block, ButtonCfg, Circuit, Node, TimerCfg, TimerMode};
 use msp_common::Issue;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -232,6 +232,20 @@ fn check_config(i: usize, n: &Node, def: &BlockDef, out: &mut Vec<Issue>) {
                 out.push(issue("invalid_window", p, m));
             }
         }
+        Ok(
+            Block::Button(ButtonCfg { duration_s: d, .. })
+            | Block::Timer(TimerCfg {
+                mode: TimerMode::Pulse,
+                duration_s: d,
+            }),
+        ) if d < MIN_PULSE_S => out.push(
+            Issue::warning(
+                "pulse_too_short",
+                format!("{p}.duration_s"),
+                "Impulse unter 0,1 s wären nicht sichtbar, es gilt 0,1 s",
+            )
+            .with_node(&n.id),
+        ),
         Ok(_) => {}
     }
 }

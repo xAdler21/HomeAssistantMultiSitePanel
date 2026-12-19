@@ -200,6 +200,17 @@ impl Field {
 /// die das Backend nicht planen kann (Python-datetime endet im Jahr 9999).
 pub const MAX_DURATION_S: f64 = 365.0 * 86_400.0;
 
+/// Kürzeste Impulsdauer (Taster, Timer `pulse`): ein kürzerer Impuls (auch 0) endete im selben Durchgang und
+/// wäre wegen der Glitch-Freiheit nie sichtbar. Kürzere Werte: Warnung, Normalisieren hebt an, die Engine rechnet
+/// mit dem Minimum.
+pub const MIN_PULSE_S: f64 = 0.1;
+
+/// Ist `duration_s` dieses Blocks eine Impulsdauer (Taster, Timer `pulse`)?
+pub fn is_pulse(kind: &str, cfg: &Map<String, Value>) -> bool {
+    kind == "button"
+        || (kind == "timer" && cfg.get("mode").and_then(Value::as_str) == Some("pulse"))
+}
+
 const IN: Port = Port {
     name: "in",
     label: t("Eingang", "Input"),
@@ -377,9 +388,9 @@ fn build() -> Vec<BlockDef> {
             t("Zeitfenster", "Time window"),
             t(
                 "An zwischen Start und Ende (Uhrzeit oder Sonnenereignis ± Minuten) an den gewählten Wochentagen. \
-                 Ende vor Start = über Mitternacht.",
+                 Ende vor Start = über Mitternacht (Sonnenzeiten wie am 20. März).",
                 "On between start and end (time of day or sun event ± minutes) on the selected weekdays. \
-                 End before start = across midnight.",
+                 End before start = across midnight (sun times as on 20 March).",
             ),
             vec![
                 field("start", F::TimePoint, t("Start", "Start"))

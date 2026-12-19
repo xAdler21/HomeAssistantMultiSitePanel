@@ -82,8 +82,9 @@ fn empty_object() -> Value {
     Value::Object(Map::new())
 }
 
-/// Normalisieren: `config: null` → `{}`, fehlende Felder mit Standardwerten des Katalogs ergänzen,
-/// unbekannte Schlüssel behalten. Idempotent. Fehler nur bei kaputter Struktur (Konfiguration kein Objekt).
+/// Normalisieren: `config: null` → `{}`, fehlende Felder mit Standardwerten des Katalogs ergänzen, Impulsdauern
+/// unter [`catalog::MIN_PULSE_S`] anheben, unbekannte Schlüssel behalten. Idempotent. Fehler nur bei kaputter
+/// Struktur (Konfiguration kein Objekt).
 pub fn normalize(mut c: Circuit) -> ApiResult<Circuit> {
     let mut issues = Vec::new();
     for (i, n) in c.nodes.iter_mut().enumerate() {
@@ -91,7 +92,19 @@ pub fn normalize(mut c: Circuit) -> ApiResult<Circuit> {
             n.config = empty_object();
         }
         match &mut n.config {
-            Value::Object(cfg) => catalog::fill_defaults(&n.kind, cfg),
+            Value::Object(cfg) => {
+                catalog::fill_defaults(&n.kind, cfg);
+                // zu kurze Impulse anheben (negative bleiben, die meldet die Prüfung)
+                let short = |d: f64| (0.0..catalog::MIN_PULSE_S).contains(&d);
+                if catalog::is_pulse(&n.kind, cfg)
+                    && cfg
+                        .get("duration_s")
+                        .and_then(Value::as_f64)
+                        .is_some_and(short)
+                {
+                    cfg.insert("duration_s".into(), json!(catalog::MIN_PULSE_S));
+                }
+            }
             _ => issues.push(
                 Issue::error(
                     "bad_config",
