@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HassEntityState, HomeAssistant } from "../shared/types.ts";
-import { cardView, entityArea, floorSummary, isOpen, powerText, siteSummary, viewPath, type Hass } from "./model.ts";
+import { cardView, entityArea, floorSummary, isOpen, powerText, siteSummary, stubFor, viewPath, type Hass } from "./model.ts";
 
 const st = (entity_id: string, state: string, attributes: Record<string, unknown> = {}): HassEntityState => ({ entity_id, state, attributes, last_changed: "" });
 const ent = (entity_id: string, more: Partial<HomeAssistant["entities"][string]> = {}) => ({ entity_id, labels: [], ...more });
@@ -89,4 +89,13 @@ test("Pfade: View neben dem aktuellen im selben Dashboard", () => {
   assert.equal(cardView({ site: "firma" }), "firma");
   assert.equal(cardView({ site: "firma", floor: "eg" }), "firma-eg");
   assert.equal(cardView({ site: "firma", floor: "eg", view: "eigen" }), "eigen");
+});
+
+test("Startwert der Kartenauswahl: ohne Entwürfe (fehlen im Dashboard), Etage vom ersten Standort mit Etagen", () => {
+  const sites = [{ id: "alt", draft: true }, { id: "feld" }, { id: "haus" }] as never;
+  const resolved = { alt: { floors: ["a"], areas: [], extra_areas: [] }, feld: { floors: [], areas: [], extra_areas: [] }, haus: { floors: ["eg", "og"], areas: [], extra_areas: [] } };
+  assert.deepEqual(stubFor(sites, resolved, false), { site: "feld" });
+  assert.deepEqual(stubFor(sites, resolved, true), { site: "haus", floor: "eg" });
+  assert.deepEqual(stubFor([], {}, false), {});
+  assert.deepEqual(stubFor(sites, {}, true), {});
 });

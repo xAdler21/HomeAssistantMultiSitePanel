@@ -1,5 +1,6 @@
 // Reine Logik der Karten: Zählungen, Leistung, Pfade (ohne DOM, Tests in model.test.ts).
-import type { EnergyNode, General, HassEntityState, HomeAssistant } from "../shared/types.ts";
+import type { EnergyNode, General, HassEntityState, HomeAssistant, Site } from "../shared/types.ts";
+import type { Resolved } from "./config.ts";
 
 export type Hass = HomeAssistant & { formatEntityState?: (stateObj: HassEntityState, state?: string) => string };
 type Entity = HomeAssistant["entities"][string];
@@ -59,6 +60,15 @@ export function powerText(hass: Hass, node: EnergyNode | undefined): string | un
   if (!s || s.state.trim() === "" || Number.isNaN(Number(s.state))) return undefined;
   const value = node!.sensors.power_invert ? String(-Number(s.state)) : s.state;
   return hass.formatEntityState?.(s, value) ?? `${value} ${s.attributes.unit_of_measurement ?? ""}`.trim();
+}
+
+/** Startwert der Kartenauswahl: erster Standort bzw. erste Etage des ersten Standorts mit Etagen.
+ * Entwürfe (`draft: true`) zählen nicht, die Strategie erzeugt für sie keinen View. */
+export function stubFor(sites: Site[], resolved: Resolved, floor: boolean): { site?: string; floor?: string } {
+  const live = sites.filter((s) => s.draft !== true);
+  if (!floor) return live[0] ? { site: live[0].id } : {};
+  const site = live.find((s) => resolved[s.id]?.floors.length);
+  return site ? { site: site.id, floor: resolved[site.id].floors[0] } : {};
 }
 
 /** View einer Karte: `view`, sonst wie die Strategie `<site>` bzw. `<site>-<floor>`. */

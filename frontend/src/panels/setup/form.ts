@@ -95,7 +95,7 @@ export function createRow(p: SetupPanel, placeholder: string, create: (name: str
     }
   };
   return html`<div class="create">
-    <input type="text" placeholder=${placeholder} aria-label=${placeholder} @keydown=${(e: KeyboardEvent) => e.key === "Enter" && run(e)} />
+    <input type="text" data-local-undo placeholder=${placeholder} aria-label=${placeholder} @keydown=${(e: KeyboardEvent) => e.key === "Enter" && run(e)} />
     <button class="btn" @click=${run}><ha-icon icon="mdi:plus"></ha-icon>${tx(p.hass, "setup.create")}</button>
   </div>`;
 }

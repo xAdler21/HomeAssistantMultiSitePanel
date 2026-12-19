@@ -91,9 +91,11 @@ Sektion, ein leerer Standort-View bleibt bestehen.
 | eigene Karten | `custom:multisite-site-card {site, view}`, `custom:multisite-floor-card {site, floor, view}`, `custom:multisite-energy-flow-card {medium}`, `custom:multisite-energy-balance-card {medium}`, `custom:multisite-heating-card {system}` | siehe unten |
 
 **Verlinkung:** Die Strategie kennt den Pfad des Dashboards nicht. Die eigenen Karten bekommen darum den
-View-Pfad als Feld `view` (z. B. `firma`, `firma-eg`) und navigieren **relativ** (`navigate("firma")`). Das
-funktioniert, weil HA beim Öffnen des Dashboards ohne View-Pfad sofort auf `/<dashboard>/<erster View>`
-umleitet (`hui-root.ts`), relative Pfade also immer neben dem aktuellen View aufgelöst werden.
+View-Pfad als Feld `view` (z. B. `firma`, `firma-eg`) und navigieren innerhalb des aktuellen Dashboards: Ziel
+ist `/<erster Teil von location.pathname>/<view>` (Dashboard-Pfade haben in HA genau einen Teil). Das geht
+auch, solange die Adresse noch `/<dashboard>` ohne View ist. `back_path` der Subviews und die Routen der
+navbar-card sind dagegen echte relative Pfade; die löst HA neben dem aktuellen View auf, weil es beim Öffnen
+ohne View-Pfad sofort auf `/<dashboard>/<erster View>` umleitet (`hui-root.ts`).
 
 ## Entscheidung: automatische Sektionen werden nicht genutzt
 
@@ -208,6 +210,6 @@ mit den Texten 3,6 KB (zusammen 2,3 KB gzip); Lit 15 KB, Karten 10 KB, Strategie
 - Antippen: `history.pushState` auf `/<erster Pfadteil>/<view>` und `location-changed` wie HAs `navigate()`;
   ohne `view` gilt `<site>` bzw. `<site>-<floor>`.
 - Beide: halbe Breite und zwei Zeilen im sections-View (`getGridOptions`), `getCardSize` 2, Editor mit Auswahl
-  Standort/Etage und optionalem Pfad, `getStubConfig` mit dem ersten Standort bzw. der ersten Etage, Einträge in
+  Standort/Etage und optionalem Pfad, `getStubConfig` mit dem ersten Standort bzw. der ersten Etage (ohne Entwürfe), Einträge in
   `window.customCards` mit Vorschau. Die Konfiguration der Integration teilen sich alle Karten über ein
   gemeinsames Abo je Verbindung (`src/cards/config.ts`).

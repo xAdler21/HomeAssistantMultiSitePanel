@@ -55,7 +55,7 @@ const areaName = (h: HomeAssistant, id: string | null) => (id ? (h.areas[id]?.na
 /** Leerer Eintrag der Geräte-Auswahl: Child Devices erben den Bereich des übergeordneten Geräts */
 const parentArea = (h: HomeAssistant, id: string) => {
   const parent = h.devices[id]?.parent_device_id;
-  return parent ? tx(h, "setup.assign.inherit", { area: areaName(h, h.devices[parent]?.area_id ?? null) || tx(h, "setup.assign.no_area") }) : tx(h, "setup.assign.no_area");
+  return parent ? tx(h, "setup.assign.inherit_parent", { area: areaName(h, h.devices[parent]?.area_id ?? null) || tx(h, "setup.assign.no_area") }) : tx(h, "setup.assign.no_area");
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -167,7 +167,9 @@ export function renderAssign(p: SetupPanel) {
   if (s.byDevice) {
     const groups = new Map<string, Item[]>();
     for (const it of shown) groups.set(it.device ?? "", [...(groups.get(it.device ?? "") ?? []), it]);
-    body = [...groups].map(
+    // Geräte nach Namen, „Ohne Gerät“ zuletzt
+    const order = ([a]: [string, Item[]], [b]: [string, Item[]]) => (!a ? 1 : !b ? -1 : deviceName(h, a).localeCompare(deviceName(h, b)));
+    body = [...groups].sort(order).map(
       ([device, its]) => html`<div class="group">
         <div class="group-head">
           <ha-icon icon="mdi:devices"></ha-icon><strong class="grow">${device ? deviceName(h, device) : tx(h, "setup.assign.no_device")}</strong>
@@ -183,7 +185,7 @@ export function renderAssign(p: SetupPanel) {
   return html`<section class="card">
     <p class="help">${tx(h, "setup.assign.intro")}</p>
     <div class="toolbar">
-      <input type="search" .value=${s.q} placeholder=${tx(h, "setup.assign.search")} aria-label=${tx(h, "setup.assign.search")} @input=${(e: Event) => update({ q: (e.target as HTMLInputElement).value })} />
+      <input type="search" data-local-undo .value=${s.q} placeholder=${tx(h, "setup.assign.search")} aria-label=${tx(h, "setup.assign.search")} @input=${(e: Event) => update({ q: (e.target as HTMLInputElement).value })} />
       ${select(
         [["", tx(h, "setup.assign.all_domains")], ...[...new Set(all.map((it) => domainOf(it.id)))].map((d) => [d, d] as const)],
         s.domain,

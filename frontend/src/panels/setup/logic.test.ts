@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HomeAssistant, SitesConfig } from "../../shared/types.ts";
 import {
-  canon, draftKey, fieldOf, history, issuesByField, placed, readDraft, record, redo, registryFromHass, replace, siteIndex, suggestId, undo, writeDraft,
+  canon, diagnoseTarget, draftKey, fieldOf, history, issuesByField, placed, readDraft, record, redo, registryFromHass, replace, siteIndex, suggestId, undo, writeDraft,
 } from "./logic.ts";
 
 test("Vergleich unabhängig von der Reihenfolge der Schlüssel", () => {
@@ -49,6 +49,11 @@ test("Entwurf im Speicher je Benutzer", () => {
   data.set(draftKey("u1"), "{kaputt");
   assert.equal(readDraft(storage, "u1"), null);
   data.set(draftKey("u1"), "[]");
+  assert.equal(readDraft(storage, "u1"), null);
+  // Entwurf ohne Standortliste oder Allgemein (alte Version, von Hand geändert): sonst stürzt das Formular ab
+  data.set(draftKey("u1"), JSON.stringify({ draft: {}, at: 1 }));
+  assert.equal(readDraft(storage, "u1"), null);
+  data.set(draftKey("u1"), JSON.stringify({ draft: { sites: [], general: null }, at: 1 }));
   assert.equal(readDraft(storage, "u1"), null);
   const full = { getItem: () => null, setItem: () => { throw new Error("QuotaExceededError"); }, removeItem: () => undefined };
   assert.doesNotThrow(() => writeDraft(full, "u1", draft, saved));
@@ -107,4 +112,15 @@ test("Hinweise den Feldern zuordnen", () => {
   ]);
   assert.deepEqual(map.get("sites[1].floors")?.map((i) => i.message), ["a", "b"]);
   assert.equal(map.get("sites[0].name")?.length, 1);
+});
+
+test("Ziel eines Diagnose-Hinweises", () => {
+  assert.deepEqual(diagnoseTarget("sites.sites[2].floors[0]"), { section: "sites", site: 2 });
+  assert.deepEqual(diagnoseTarget("sites"), { section: "sites", site: null });
+  assert.deepEqual(diagnoseTarget("sites.general.weather"), { section: "general" });
+  assert.deepEqual(diagnoseTarget("energy.nodes.netz.sensors.power"), { section: "energy" });
+  assert.deepEqual(diagnoseTarget("energy"), { section: "energy" });
+  assert.deepEqual(diagnoseTarget("automaton.flur.nodes[1]"), { section: "automaton" });
+  assert.equal(diagnoseTarget(""), null);
+  assert.equal(diagnoseTarget("plans"), null);
 });

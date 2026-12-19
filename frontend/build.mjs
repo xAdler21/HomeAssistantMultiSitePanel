@@ -3,8 +3,9 @@
 // Optionen: --wasm-only (nur WASM), --no-wasm (WASM-Schritt überspringen, src/wasm/pkg muss existieren),
 // --out=<Ordner> (statt dist). dev/server.mjs nutzt bundleOptions für die Vorschau im Speicher.
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild-wasm";
 
@@ -55,5 +56,12 @@ if (import.meta.main) {
   rmSync(outdir, { recursive: true, force: true });
   await esbuild.build(bundleOptions(outdir));
   await esbuild.stop?.();
+  // HA komprimiert nicht selbst; aiohttp liefert <datei>.gz aus, wenn der Browser gzip annimmt
+  for (const file of readdirSync(outdir, { recursive: true })) {
+    if (/\.(js|wasm)$/.test(file)) {
+      const path = join(outdir, file);
+      writeFileSync(`${path}.gz`, gzipSync(readFileSync(path), { level: 9 }));
+    }
+  }
   console.log(`Gebaut nach ${outdir}`);
 }

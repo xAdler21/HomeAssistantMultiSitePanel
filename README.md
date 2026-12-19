@@ -14,13 +14,13 @@ Macht Home Assistant brauchbar für **mehrere Standorte mit vielen Gebäuden**, 
 | Phase | Inhalt | Stand |
 |---|---|---|
 | 0 | Neuaufstellung: Rust-Kern, Integration, Frontend, CI | fertig |
-| 1 | Kern: Stores, Websocket, Panels, Import aus 0.4 | in Arbeit |
-| 2 | Standorte + Einrichtung | offen |
-| 3 | Zuhause-Dashboard | offen |
-| 4 | Automaton-Engine | in Arbeit |
-| 5 | Automaton-Editor | offen |
-| 6 | Energie Strom | offen |
-| 7 | Energie Wärme | offen |
+| 1 | Kern: Stores, Websocket, Panels, Import aus 0.4 | fertig |
+| 2 | Standorte + Einrichtung | fertig |
+| 3 | Zuhause-Dashboard | fertig |
+| 4 | Automaton-Engine | fertig |
+| 5 | Automaton-Editor | fertig |
+| 6 | Energie Strom | in Arbeit |
+| 7 | Energie Wärme | in Arbeit |
 | 8 | Abschluss 1.0 | offen |
 
 ## Aufbau

@@ -1,5 +1,6 @@
 """Websocket: Konfiguration abonnieren, Standorte speichern (mit Labels), Rechte, Export/Import."""
 
+import json
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -101,3 +102,31 @@ async def test_export_import_roundtrip(hass: HomeAssistant, hass_ws_client: WebS
         hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data.sites["sites"][0]["id"]
         == "lindenstrasse"
     )
+
+
+async def test_import_v04_storage_file(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """Die .storage-Datei von 0.4 hat HAs Hülle {version, key, data: {config}}."""
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    old = {"standorte": [{"id": "birkenweg", "name": "Birkenweg 7"}]}
+    text = json.dumps(
+        {"version": 1, "minor_version": 1, "key": "multisite_panel.config", "data": {"config": old}}
+    )
+    await client.send_json_auto_id({"type": "multisite_panel/import", "text": text, "source": "v04"})
+    assert (await client.receive_json())["success"]
+    sites = hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data.sites["sites"]
+    assert [s["id"] for s in sites] == ["birkenweg"]
+
+
+async def test_import_export_without_sites_is_rejected(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": SITES})
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "multisite_panel/import", "text": "standorte: []"})
+    result = await client.receive_json()
+    assert not result["success"]
+    assert result["error"]["code"] == "invalid_format"
+    assert hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data.sites["sites"]

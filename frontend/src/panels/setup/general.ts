@@ -5,7 +5,10 @@ import { createLabel, createRow, entityOptions, field, group, labelOptions, pick
 import type { SetupPanel } from "./index.ts";
 import { tx } from "./texts.ts";
 
-type Localize = { localize?: (key: string) => string };
+type Localize = { localize?: (key: string) => string; loadBackendTranslation?: (category: string) => Promise<unknown> };
+
+/** Namen der Domains (component.<domain>.title) lädt HA erst auf Anfrage, wie ha-entity-picker. */
+export const enterGeneral = (p: SetupPanel) => void (p.hass as Localize).loadBackendTranslation?.("title");
 
 export function renderGeneral(p: SetupPanel) {
   const h = p.hass;

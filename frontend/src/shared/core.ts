@@ -5,6 +5,12 @@ import wasmUrl from "../wasm/pkg/msp_wasm_bg.wasm";
 let ready: Promise<typeof core> | undefined;
 
 export function loadCore(): Promise<typeof core> {
-  ready ??= init({ module_or_path: wasmUrl }).then(() => core);
+  ready ??= init({ module_or_path: wasmUrl }).then(
+    () => core,
+    (err: unknown) => {
+      ready = undefined; // nächster Aufruf versucht es erneut (z. B. nach Netzfehler)
+      throw err;
+    },
+  );
   return ready;
 }

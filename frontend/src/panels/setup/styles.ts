@@ -15,7 +15,7 @@ export const styles = css`
   }
   header {
     position: sticky;
-    top: 0;
+    top: var(--safe-area-inset-top, 0px); /* HA polstert das Panel oben, beim Scrollen nicht unter die Statusleiste (iPhone) */
     z-index: 3;
     display: flex;
     align-items: center;
@@ -79,7 +79,7 @@ export const styles = css`
   .layout.narrow {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    padding: 12px 8px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: 12px 8px 16px; /* unten polstert HA (ha-panel-custom) */
   }
   main,
   aside {
@@ -89,14 +89,14 @@ export const styles = css`
   }
   aside {
     position: sticky;
-    top: calc(var(--header-height, 56px) + 16px);
+    top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px) + 16px);
   }
   .narrow aside {
     position: static;
   }
   nav {
     position: sticky;
-    top: calc(var(--header-height, 56px) + 16px);
+    top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px) + 16px);
     display: grid;
     gap: 2px;
   }
@@ -261,8 +261,11 @@ export const styles = css`
     white-space: nowrap;
     cursor: pointer;
   }
-  .btn:hover:not(:disabled) {
+  .btn:not(.primary):hover:not(:disabled) {
     background: rgba(var(--rgb-primary-color, 0, 154, 199), 0.1);
+  }
+  .btn.primary:hover:not(:disabled) {
+    filter: brightness(1.08);
   }
   .btn.primary {
     background: var(--primary-color);
@@ -328,6 +331,9 @@ export const styles = css`
     height: 20px;
     margin: 0;
     accent-color: var(--primary-color);
+  }
+  .check.draft {
+    margin: -8px 0 8px;
   }
   .site-btn {
     display: flex;
@@ -429,6 +435,9 @@ export const styles = css`
     align-items: center;
     gap: 8px;
     color: var(--secondary-text-color);
+  }
+  .row.issue {
+    padding: 4px 0;
   }
   .issue.error ha-icon {
     color: var(--error-color, #db4437);

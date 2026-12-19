@@ -7,7 +7,7 @@ import { apiError, saveSites, subscribeConfig } from "../../shared/ws.ts";
 import { assignState, renderAssign } from "./assign.ts";
 import { diagnoseState, loadDiagnose, renderDiagnose } from "./diagnose.ts";
 import { iconButton, messages } from "./form.ts";
-import { renderGeneral } from "./general.ts";
+import { enterGeneral, renderGeneral } from "./general.ts";
 import {
   history, issuesByField, placed, readDraft, record, redo as redoStep, registryFromHass, replace, same, siteIndex, undo as undoStep, writeDraft,
   type History, type Label, type StoredDraft,
@@ -32,15 +32,37 @@ export interface Resolved {
   extra_areas: string[];
 }
 
+/**
+ * Schnittstelle eines Bereichs. Ein Modul (später ./energy/index.ts, ./heating/index.ts) exportiert ein
+ * `SectionModule` und ersetzt in SECTIONS den Platzhalter `later(…)`:
+ * - `icon`: Symbol in der Navigation; der Name kommt aus dem Text `setup.nav.<bereich>`.
+ * - `render(p)`: Inhalt der Mitte (Lit-Template). `p` ist das Panel: `hass`, `narrow`, `toast()`,
+ *   `requestUpdate()`, Standort-Entwurf `draft`/`edit()`. Eigene Daten (z. B. ein Energie-Entwurf) hält das
+ *   Modul selbst; Speichern, Rückgängig und Strg+S im Kopf gelten bisher nur für die Standorte.
+ * - `preview(p)` (optional): rechte Spalte; `nothing` = keine Vorschau.
+ * - `enter(p)` (optional): beim Öffnen des Bereichs, z. B. Daten laden.
+ */
+export interface SectionModule {
+  icon: string;
+  render(p: SetupPanel): unknown;
+  preview?(p: SetupPanel): unknown;
+  enter?(p: SetupPanel): void;
+}
+
+const later = (section: "energy" | "heating", icon: string): SectionModule => ({
+  icon,
+  render: (p) => html`<div class="card"><p class="empty"><ha-icon icon="mdi:progress-wrench"></ha-icon>${tx(p.hass, `setup.later.${section}`)}</p></div>`,
+});
+
 const SECTIONS = {
-  general: "mdi:tune-variant",
-  sites: "mdi:home-group",
-  assign: "mdi:map-marker-plus-outline",
-  energy: "mdi:lightning-bolt",
-  heating: "mdi:radiator",
-  transfer: "mdi:swap-vertical",
-  diagnose: "mdi:stethoscope",
-} as const;
+  general: { icon: "mdi:tune-variant", render: renderGeneral, enter: enterGeneral },
+  sites: { icon: "mdi:home-group", render: renderSites, preview: (p) => (p.draft.sites.length ? renderPreview(p) : nothing) },
+  assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign },
+  energy: later("energy", "mdi:lightning-bolt"),
+  heating: later("heating", "mdi:radiator"),
+  transfer: { icon: "mdi:swap-vertical", render: renderTransfer },
+  diagnose: { icon: "mdi:stethoscope", render: renderDiagnose, enter: (p) => void loadDiagnose(p) },
+} satisfies Record<string, SectionModule>;
 export type Section = keyof typeof SECTIONS;
 
 export class SetupPanel extends LitElement {
@@ -130,6 +152,11 @@ export class SetupPanel extends LitElement {
     return this.hass.user?.id ?? "";
   }
 
+  /** Das Panel ist in HA require_admin; ohne Admin-Rechte scheitern Speichern und die Register-Befehle. */
+  private get admin(): boolean {
+    return this.hass.user?.is_admin !== false;
+  }
+
   fieldIssues(path: string): Issue[] {
     return this.byField.get(path) ?? [];
   }
@@ -163,6 +190,7 @@ export class SetupPanel extends LitElement {
   private async connect(): Promise<void> {
     const generation = ++this.generation;
     this.started = true;
+    if (!this.admin) return;
     try {
       this.core ??= await loadCore();
       this.defaults ??= JSON.parse(this.core.sites_normalize(JSON.stringify({ sites: [{ id: "x", name: "x" }] }))) as SitesConfig;
@@ -198,8 +226,12 @@ export class SetupPanel extends LitElement {
 
   private async loadUsers(): Promise<void> {
     // wie ha-user-picker im HA-Frontend: config/auth/list (nur Admins; das Panel ist require_admin), ohne Systembenutzer
-    const users = await this.hass.callWS<User[]>({ type: "config/auth/list" });
-    this.users = users.filter((u) => !u.system_generated).sort((a, b) => a.name.localeCompare(b.name));
+    const users = await this.hass.callWS<(User & { name: string | null })[]>({ type: "config/auth/list" });
+    // name ist in HA optional (User.name: str | None)
+    this.users = users
+      .filter((u) => !u.system_generated)
+      .map((u) => ({ ...u, name: u.name || u.id }))
+      .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Prüfung wie beim Speichern (Rust-Kern); Fehler ohne Hinweisliste werden ein allgemeiner Hinweis. */
@@ -248,10 +280,12 @@ export class SetupPanel extends LitElement {
     if (!this.hist || this.saving || !this.dirty) return;
     if (this.hasErrors) return this.toast(tx(this.hass, "setup.save_blocked"), true);
     this.saving = true;
+    const sent = this.hist.present;
     try {
-      const { config } = await saveSites(this.hass, this.hist.present);
+      const { config } = await saveSites(this.hass, sent);
       this.saved = config;
-      this.hist = replace(this.hist, config);
+      // Während des Speicherns Getipptes bleibt als Entwurf stehen
+      if (this.hist.present === sent) this.hist = replace(this.hist, config);
       this.external = false;
       this.restore = undefined;
       this.toast(tx(this.hass, "common.saved"));
@@ -266,7 +300,8 @@ export class SetupPanel extends LitElement {
 
   private answerRestore(restore: boolean): void {
     if (restore && this.restore && this.hist) this.hist = record(this.hist, this.restore.draft);
-    else if (this.saved) writeDraft(localStorage, this.userId, this.saved, this.saved); // entfernt den alten Entwurf
+    // ersetzt den alten Entwurf durch den jetzigen Stand (ohne Änderung: entfernt)
+    else if (this.saved && this.hist) writeDraft(localStorage, this.userId, this.hist.present, this.saved);
     this.restore = undefined;
   }
 
@@ -279,7 +314,7 @@ export class SetupPanel extends LitElement {
     this.section = section;
     if (site !== undefined) this.site = site;
     this.confirm = null;
-    if (section === "diagnose") void loadDiagnose(this);
+    (SECTIONS[section] as SectionModule).enter?.(this);
   }
 
   toast(text: string, error = false): void {
@@ -290,12 +325,17 @@ export class SetupPanel extends LitElement {
 
   private onKey = (e: KeyboardEvent): void => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const path = e.composedPath();
+    const target = path[0];
+    const editable = target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+    if (editable && !path.includes(this)) return; // Eingabe in einem HA-Dialog über dem Panel
+    const local = target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && "localUndo" in target.dataset);
     const key = e.key.toLowerCase();
     if (key === "s") {
       e.preventDefault();
       void this.save();
-    } else if ((key === "z" || key === "y") && !(e.composedPath()[0] instanceof HTMLTextAreaElement)) {
-      // Textfelder gehören zum Entwurf; nur das Import-Textfeld behält das Rückgängig des Browsers
+    } else if ((key === "z" || key === "y") && !local) {
+      // Textfelder gehören zum Entwurf; Felder außerhalb (Import-Text, Suche, „Anlegen“) behalten das Rückgängig des Browsers
       e.preventDefault();
       if (key === "y" || e.shiftKey) this.redo();
       else this.undo();
@@ -311,17 +351,25 @@ export class SetupPanel extends LitElement {
   render() {
     if (!this.hass) return nothing;
     const h = this.hass;
+    if (!this.admin) {
+      return html`<header class=${this.narrow ? "narrow" : ""}>
+          ${this.narrow ? iconButton("mdi:menu", tx(h, "setup.menu"), () => this.toggleMenu()) : nothing}
+          <h1>${tx(h, "setup.title")}</h1>
+        </header>
+        <div class="layout narrow"><div class="card"><p class="empty"><ha-icon icon="mdi:shield-account"></ha-icon>${tx(h, "setup.admin_only")}</p></div></div>`;
+    }
     this.byField = issuesByField(this.issues);
     const ready = !!this.hist && !!this.core;
     const dirty = this.dirty;
-    const preview = ready && this.section === "sites" && this.draft.sites.length > 0;
+    const mod: SectionModule = SECTIONS[this.section];
+    const preview = ready && mod.preview ? mod.preview(this) : nothing;
     const banner = (text: string, actions: unknown) => html`<div class="banner ${this.narrow ? "narrow-banner" : ""}" role="status"><span class="grow">${text}</span>${actions}</div>`;
     return html`
       <header class=${this.narrow ? "narrow" : ""}>
         ${this.narrow ? iconButton("mdi:menu", tx(h, "setup.menu"), () => this.toggleMenu()) : nothing}
         <h1>${tx(h, "setup.title")}</h1>
         ${dirty
-          ? html`<span class="unsaved ${this.hasErrors ? "error" : ""}" role="status"
+          ? html`<span class="unsaved ${this.hasErrors ? "error" : ""}" role="status" title=${tx(h, this.hasErrors ? "setup.save_blocked" : "setup.unsaved")}
               ><ha-icon icon="mdi:circle-medium"></ha-icon>${tx(h, this.hasErrors ? "setup.save_blocked" : "setup.unsaved")}</span
             >`
           : nothing}
@@ -344,14 +392,14 @@ export class SetupPanel extends LitElement {
               <button class="btn" @click=${() => (this.external = false)}>${tx(h, "setup.dismiss")}</button>`,
           )
         : nothing}
-      <div class="layout ${this.narrow ? "narrow" : ""} ${preview ? "with-preview" : ""}">
+      <div class="layout ${this.narrow ? "narrow" : ""} ${preview !== nothing ? "with-preview" : ""}">
         ${this.renderNav()}
         <main>
           ${ready
-            ? this.renderSection()
+            ? html`${this.section === "general" || this.section === "sites" ? this.renderUnplaced() : nothing}${mod.render(this)}`
             : html`<div class="card">${this.failed ? html`<span class="msg error">${tx(h, "setup.load_failed", { message: this.failed })}</span>` : tx(h, "common.loading")}</div>`}
         </main>
-        ${preview ? html`<aside>${renderPreview(this)}</aside>` : nothing}
+        ${preview !== nothing ? html`<aside>${preview}</aside>` : nothing}
       </div>
       ${this.note ? html`<div class="toast ${this.note.error ? "error" : ""}" role="status">${this.note.text}</div>` : nothing}
     `;
@@ -370,29 +418,16 @@ export class SetupPanel extends LitElement {
     return html`<nav>
       ${sections.map(
         (s) => html`<button class="nav-item ${s === this.section ? "active" : ""}" aria-current=${s === this.section ? "page" : nothing} @click=${() => this.goto(s)}>
-          <ha-icon .icon=${SECTIONS[s]}></ha-icon><span class="grow">${tx(h, `setup.nav.${s}`)}</span>${errors(s) ? html`<span class="badge">${errors(s)}</span>` : nothing}
+          <ha-icon .icon=${SECTIONS[s].icon}></ha-icon><span class="grow">${tx(h, `setup.nav.${s}`)}</span>${errors(s) ? html`<span class="badge">${errors(s)}</span>` : nothing}
         </button>`,
       )}
     </nav>`;
   }
 
-  private renderSection() {
+  /** Hinweise der Prüfung ohne eigenes Feld im Formular */
+  private renderUnplaced() {
     const others = this.issues.filter((i) => !placed(i.path));
-    const top = others.length ? html`<div class="card"><h2>${tx(this.hass, "setup.issues")}</h2>${messages(others)}</div>` : nothing;
-    switch (this.section) {
-      case "general":
-        return html`${top}${renderGeneral(this)}`;
-      case "sites":
-        return html`${top}${renderSites(this)}`;
-      case "assign":
-        return renderAssign(this);
-      case "transfer":
-        return renderTransfer(this);
-      case "diagnose":
-        return renderDiagnose(this);
-      default:
-        return html`<div class="card"><p class="empty"><ha-icon icon="mdi:progress-wrench"></ha-icon>${tx(this.hass, `setup.later.${this.section}`)}</p></div>`;
-    }
+    return others.length ? html`<div class="card"><h2>${tx(this.hass, "setup.issues")}</h2>${messages(others)}</div>` : nothing;
   }
 }
 

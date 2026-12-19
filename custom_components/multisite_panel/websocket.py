@@ -166,10 +166,22 @@ async def ws_import(
         return
     issues: list[Any] = []
     if msg["source"] == "v04":
+        # ganze .storage-Datei (HA-Hülle {version, key, data: {config}}) oder nur ihr config-Teil
+        if isinstance(content.get("data"), dict):
+            content = content["data"]
         content = content.get("config", content)
         result = call(data.core.migrate_v04, content, await async_registry_with_users(hass))
         issues = result.get("issues", [])
         content = {**result, "automaton": []}
+    elif "sites" not in content:
+        # sonst würden die Standorte durch eine leere Liste ersetzt
+        connection.send_error(
+            msg["id"],
+            "invalid_format",
+            "Kein Export von Multi-Site 1.0 (Schlüssel „sites“ fehlt). "
+            "Für 0.4 die Quelle „Version 0.4“ wählen.",
+        )
+        return
     energy: dict[str, Any] = call(data.core.energy_normalize, content.get("energy") or {})
     await async_save_sites(hass, data, content.get("sites") or {})
     await data.stores.energy.async_save(energy)

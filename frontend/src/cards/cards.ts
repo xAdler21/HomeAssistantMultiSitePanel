@@ -6,7 +6,7 @@ import type { ConfigPayload, HomeAssistant } from "../shared/types.ts";
 import { apiError } from "../shared/ws.ts";
 import type * as Core from "../wasm/pkg/msp_wasm.js";
 import { fetchConfig, resolveSites, watchConfig } from "./config.ts";
-import { cardView, floorSummary, navigate, powerText, siteSummary, viewPath, type Hass } from "./model.ts";
+import { cardView, floorSummary, navigate, powerText, siteSummary, stubFor, viewPath, type Hass } from "./model.ts";
 import type { CardConfig } from "./shell.ts";
 import { td, tn, type DashKey } from "./texts.ts";
 
@@ -174,14 +174,11 @@ class FloorCardContent extends CardContent {
   }
 }
 
-/** Startwert in der Kartenauswahl: erster Standort bzw. erste Etage des ersten Standorts mit Etagen. */
+/** Startwert in der Kartenauswahl (stubFor); die Etagen-Karte braucht dafür sites_resolve. */
 export async function stubConfig(hass: HomeAssistant, floor: boolean): Promise<Partial<CardConfig>> {
   try {
     const payload = await fetchConfig(hass);
-    if (!floor) return payload.sites.sites[0] ? { site: payload.sites.sites[0].id } : {};
-    const resolved = resolveSites(await loadCore(), payload.sites, hass);
-    const site = payload.sites.sites.find((s) => resolved[s.id]?.floors.length);
-    return site ? { site: site.id, floor: resolved[site.id].floors[0] } : {};
+    return stubFor(payload.sites.sites, floor ? resolveSites(await loadCore(), payload.sites, hass) : {}, floor);
   } catch (err) {
     console.error(err);
     return {};

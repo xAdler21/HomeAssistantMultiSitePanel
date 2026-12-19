@@ -55,7 +55,8 @@ export const draftKey = (userId: string) => `multisite-setup-draft:${userId}`;
 export function readDraft(storage: Pick<Storage, "getItem">, userId: string): StoredDraft | null {
   try {
     const value = JSON.parse(storage.getItem(draftKey(userId)) ?? "null") as StoredDraft | null;
-    return value && typeof value === "object" && value.draft && typeof value.draft === "object" ? value : null;
+    const draft = value?.draft as Partial<SitesConfig> | undefined;
+    return draft && Array.isArray(draft.sites) && draft.general && typeof draft.general === "object" ? value : null;
   } catch {
     return null; // kaputter Eintrag: wie kein Entwurf
   }
@@ -149,6 +150,19 @@ export const placed = (path: string): boolean => SHOWN.test(fieldOf(path));
 export function siteIndex(path: string): number | null {
   const m = /^sites\[(\d+)\]/.exec(path);
   return m ? Number(m[1]) : null;
+}
+
+export type DiagnoseTarget = { section: "sites"; site: number | null } | { section: "general" | "energy" | "automaton" } | null;
+
+/**
+ * Wohin ein Hinweis aus multisite_panel/diagnose führt. Pfade haben das Präfix `sites.`, `energy.` oder
+ * `automaton.<id>.` (diagnostics.py); `site` ist der Index im gespeicherten Stand.
+ */
+export function diagnoseTarget(path: string): DiagnoseTarget {
+  const dot = path.indexOf(".");
+  const [head, rest] = dot < 0 ? [path, ""] : [path.slice(0, dot), path.slice(dot + 1)];
+  if (head === "sites") return /^general\b/.test(rest) ? { section: "general" } : { section: "sites", site: siteIndex(rest) };
+  return head === "energy" || head === "automaton" ? { section: head } : null;
 }
 
 export function issuesByField(issues: readonly Issue[]): Map<string, Issue[]> {

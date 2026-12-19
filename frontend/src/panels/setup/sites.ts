@@ -1,5 +1,6 @@
 // Bereich „Standorte“: Liste (anlegen, sortieren, löschen), Formular je Standort, Vorschau der aufgelösten Bereiche.
 import { html, nothing } from "lit";
+import { live } from "lit/directives/live.js";
 import type { Site } from "../../shared/types.ts";
 import { createLabel, createRow, field, group, iconButton, labelOptions, messages, pickList, select, textInput, type PickItem } from "./form.ts";
 import type { SetupPanel } from "./index.ts";
@@ -34,7 +35,7 @@ export function renderSites(p: SetupPanel) {
           (s, k) => html`<div class="row ${k === i ? "selected" : ""}">
             <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => ((p.site = k), (p.confirm = null))}>
               <ha-icon .icon=${s.icon || "mdi:home"}></ha-icon>
-              <span class="grow">${s.name || tx(h, "setup.sites.unnamed")}<small>${s.id}</small></span>
+              <span class="grow">${s.name || tx(h, "setup.sites.unnamed")}<small>${s.id}${s.draft ? ` · ${tx(h, "setup.sites.draft_badge")}` : ""}</small></span>
               ${errors(k) ? html`<span class="badge" title=${tx(h, "setup.sites.errors", { n: errors(k) })}>${errors(k)}</span>` : nothing}
             </button>
             ${iconButton("mdi:arrow-up", tx(h, "setup.up"), () => move(k, -1), k === 0)}
@@ -119,6 +120,11 @@ function siteForm(p: SetupPanel, i: number) {
       )}
       ${field(p, `${path}.image`, tx(h, "setup.sites.image"), textInput(site.image, (image) => set({ image: image || null }, `${path}.image`)), tx(h, "setup.sites.image_help"))}
     </div>
+    <label class="check draft"
+      ><input type="checkbox" .checked=${live(!!site.draft)} @change=${(e: Event) => set({ draft: (e.target as HTMLInputElement).checked || undefined })} /><span class="grow"
+        >${tx(h, "setup.sites.draft")}<small>${tx(h, "setup.sites.draft_help")}</small></span
+      ></label
+    >
     ${field(
       p,
       `${path}.mode`,
@@ -180,6 +186,7 @@ export function renderPreview(p: SetupPanel) {
   return html`<section class="card preview">
     <h2>${tx(h, "setup.preview.title")}</h2>
     <div class="pv-site"><ha-icon .icon=${site.icon || "mdi:home"}></ha-icon><strong>${site.name || tx(h, "setup.sites.unnamed")}</strong></div>
+    ${site.draft ? html`<span class="msg warning">${tx(h, "setup.sites.draft_help")}</span>` : nothing}
     ${r?.areas.length ? nothing : html`<p class="help">${tx(h, "setup.preview.empty")}</p>`}
     ${r?.floors.map(
       (f) => html`<h3><ha-icon .icon=${h.floors[f]?.icon || "mdi:floor-plan"}></ha-icon>${h.floors[f]?.name ?? f}</h3>
