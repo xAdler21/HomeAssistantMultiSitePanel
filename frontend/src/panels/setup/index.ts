@@ -2,16 +2,18 @@
 // Der Entwurf der Standorte liegt im Browser (je Benutzer), geprüft wird beim Tippen über den Rust-Kern (WASM).
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { loadCore } from "../../shared/core.ts";
-import type { HomeAssistant, Issue, SitesConfig } from "../../shared/types.ts";
+import type { ConfigPayload, HomeAssistant, Issue, SitesConfig } from "../../shared/types.ts";
 import { apiError, saveSites, subscribeConfig } from "../../shared/ws.ts";
 import { assignState, renderAssign } from "./assign.ts";
 import { diagnoseState, loadDiagnose, renderDiagnose } from "./diagnose.ts";
+import { energySection } from "./energy/index.ts";
 import { iconButton, messages } from "./form.ts";
 import { enterGeneral, renderGeneral } from "./general.ts";
 import {
   history, issuesByField, placed, readDraft, record, redo as redoStep, registryFromHass, replace, same, siteIndex, undo as undoStep, writeDraft,
   type History, type Label, type StoredDraft,
 } from "./logic.ts";
+import { heatingSection } from "./heating/index.ts";
 import { renderPreview, renderSites } from "./sites.ts";
 import { styles } from "./styles.ts";
 import { tx } from "./texts.ts";
@@ -32,34 +34,44 @@ export interface Resolved {
   extra_areas: string[];
 }
 
+/** Eigener Entwurf eines Bereichs: Kopfzeile (Speichern, Rückgängig, „ungespeichert“) und Strg+S wirken darauf. */
+export interface SectionDraft {
+  dirty(p: SetupPanel): boolean;
+  hasErrors(p: SetupPanel): boolean;
+  canUndo(p: SetupPanel): boolean;
+  canRedo(p: SetupPanel): boolean;
+  undo(p: SetupPanel): void;
+  redo(p: SetupPanel): void;
+  save(p: SetupPanel): Promise<void>;
+}
+
 /**
- * Schnittstelle eines Bereichs. Ein Modul (später ./energy/index.ts, ./heating/index.ts) exportiert ein
- * `SectionModule` und ersetzt in SECTIONS den Platzhalter `later(…)`:
+ * Schnittstelle eines Bereichs. Ein Modul exportiert ein `SectionModule` und steht in SECTIONS:
  * - `icon`: Symbol in der Navigation; der Name kommt aus dem Text `setup.nav.<bereich>`.
- * - `render(p)`: Inhalt der Mitte (Lit-Template). `p` ist das Panel: `hass`, `narrow`, `toast()`,
- *   `requestUpdate()`, Standort-Entwurf `draft`/`edit()`. Eigene Daten (z. B. ein Energie-Entwurf) hält das
- *   Modul selbst; Speichern, Rückgängig und Strg+S im Kopf gelten bisher nur für die Standorte.
+ * - `render(p)`: Inhalt der Mitte (Lit-Template). `p` ist das Panel: `hass`, `narrow`, `core`, `toast()`,
+ *   `requestUpdate()`, Standort-Entwurf `draft`/`edit()`. Eigene Daten hält das Modul selbst.
  * - `preview(p)` (optional): rechte Spalte; `nothing` = keine Vorschau.
  * - `enter(p)` (optional): beim Öffnen des Bereichs, z. B. Daten laden.
+ * - `draft` (optional): eigener Entwurf; ohne ihn gelten Kopfzeile und Strg+S für die Standorte.
+ * - `errors(p)` (optional): Zahl der Fehler für die Navigation.
+ * - `received(p, payload)` (optional): jede Nachricht von config/subscribe (gleiche Funktion nur einmal aufgerufen).
  */
 export interface SectionModule {
   icon: string;
   render(p: SetupPanel): unknown;
   preview?(p: SetupPanel): unknown;
   enter?(p: SetupPanel): void;
+  draft?: SectionDraft;
+  errors?(p: SetupPanel): number;
+  received?(p: SetupPanel, payload: ConfigPayload): void;
 }
-
-const later = (section: "energy" | "heating", icon: string): SectionModule => ({
-  icon,
-  render: (p) => html`<div class="card"><p class="empty"><ha-icon icon="mdi:progress-wrench"></ha-icon>${tx(p.hass, `setup.later.${section}`)}</p></div>`,
-});
 
 const SECTIONS = {
   general: { icon: "mdi:tune-variant", render: renderGeneral, enter: enterGeneral },
   sites: { icon: "mdi:home-group", render: renderSites, preview: (p) => (p.draft.sites.length ? renderPreview(p) : nothing) },
   assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign },
-  energy: later("energy", "mdi:lightning-bolt"),
-  heating: later("heating", "mdi:radiator"),
+  energy: energySection,
+  heating: heatingSection,
   transfer: { icon: "mdi:swap-vertical", render: renderTransfer },
   diagnose: { icon: "mdi:stethoscope", render: renderDiagnose, enter: (p) => void loadDiagnose(p) },
 } satisfies Record<string, SectionModule>;
@@ -194,7 +206,10 @@ export class SetupPanel extends LitElement {
     try {
       this.core ??= await loadCore();
       this.defaults ??= JSON.parse(this.core.sites_normalize(JSON.stringify({ sites: [{ id: "x", name: "x" }] }))) as SitesConfig;
-      const unsub = await subscribeConfig(this.hass, (payload) => this.received(payload.sites));
+      const unsub = await subscribeConfig(this.hass, (payload) => {
+        this.received(payload.sites);
+        for (const received of new Set(Object.values(SECTIONS).map((m: SectionModule) => m.received))) received?.(this, payload);
+      });
       if (generation !== this.generation) return unsub(); // inzwischen getrennt oder neu verbunden
       this.unsub = unsub;
       this.failed = undefined;
@@ -310,6 +325,21 @@ export class SetupPanel extends LitElement {
     this.external = false;
   }
 
+  /** Entwurf der Standorte (Allgemein, Standorte und alle Bereiche ohne eigenen Entwurf) */
+  private sitesDraft: SectionDraft = {
+    dirty: () => this.dirty,
+    hasErrors: () => this.hasErrors,
+    canUndo: () => !!this.hist?.past.length,
+    canRedo: () => !!this.hist?.future.length,
+    undo: () => this.undo(),
+    redo: () => this.redo(),
+    save: () => this.save(),
+  };
+
+  private draftOf(section: Section): SectionDraft {
+    return (SECTIONS[section] as SectionModule).draft ?? this.sitesDraft;
+  }
+
   goto(section: Section, site?: number): void {
     this.section = section;
     if (site !== undefined) this.site = site;
@@ -333,12 +363,13 @@ export class SetupPanel extends LitElement {
     const key = e.key.toLowerCase();
     if (key === "s") {
       e.preventDefault();
-      void this.save();
+      void this.draftOf(this.section).save(this);
     } else if ((key === "z" || key === "y") && !local) {
       // Textfelder gehören zum Entwurf; Felder außerhalb (Import-Text, Suche, „Anlegen“) behalten das Rückgängig des Browsers
       e.preventDefault();
-      if (key === "y" || e.shiftKey) this.redo();
-      else this.undo();
+      const d = this.draftOf(this.section);
+      if (key === "y" || e.shiftKey) d.redo(this);
+      else d.undo(this);
     }
   };
 
@@ -360,7 +391,9 @@ export class SetupPanel extends LitElement {
     }
     this.byField = issuesByField(this.issues);
     const ready = !!this.hist && !!this.core;
-    const dirty = this.dirty;
+    const d = this.draftOf(this.section);
+    const dirty = d.dirty(this);
+    const hasErrors = d.hasErrors(this);
     const mod: SectionModule = SECTIONS[this.section];
     const preview = ready && mod.preview ? mod.preview(this) : nothing;
     const banner = (text: string, actions: unknown) => html`<div class="banner ${this.narrow ? "narrow-banner" : ""}" role="status"><span class="grow">${text}</span>${actions}</div>`;
@@ -369,14 +402,14 @@ export class SetupPanel extends LitElement {
         ${this.narrow ? iconButton("mdi:menu", tx(h, "setup.menu"), () => this.toggleMenu()) : nothing}
         <h1>${tx(h, "setup.title")}</h1>
         ${dirty
-          ? html`<span class="unsaved ${this.hasErrors ? "error" : ""}" role="status" title=${tx(h, this.hasErrors ? "setup.save_blocked" : "setup.unsaved")}
-              ><ha-icon icon="mdi:circle-medium"></ha-icon>${tx(h, this.hasErrors ? "setup.save_blocked" : "setup.unsaved")}</span
+          ? html`<span class="unsaved ${hasErrors ? "error" : ""}" role="status" title=${tx(h, hasErrors ? "setup.save_blocked" : "setup.unsaved")}
+              ><ha-icon icon="mdi:circle-medium"></ha-icon>${tx(h, hasErrors ? "setup.save_blocked" : "setup.unsaved")}</span
             >`
           : nothing}
         <span class="grow"></span>
-        ${iconButton("mdi:undo", tx(h, "common.undo"), () => this.undo(), !this.hist?.past.length)}
-        ${iconButton("mdi:redo", tx(h, "common.redo"), () => this.redo(), !this.hist?.future.length)}
-        <button class="btn primary" ?disabled=${!dirty || this.saving || this.hasErrors} @click=${() => this.save()}>${tx(h, "common.save")}</button>
+        ${iconButton("mdi:undo", tx(h, "common.undo"), () => d.undo(this), !d.canUndo(this))}
+        ${iconButton("mdi:redo", tx(h, "common.redo"), () => d.redo(this), !d.canRedo(this))}
+        <button class="btn primary" ?disabled=${!dirty || this.saving || hasErrors} @click=${() => d.save(this)}>${tx(h, "common.save")}</button>
       </header>
       ${this.restore
         ? banner(
@@ -409,16 +442,27 @@ export class SetupPanel extends LitElement {
     const h = this.hass;
     const sections = Object.keys(SECTIONS) as Section[];
     const errors = (s: Section) =>
+      (SECTIONS[s] as SectionModule).errors?.(this) ??
       this.issues.filter((i) => i.level === "error" && (s === "sites" ? siteIndex(i.path) !== null : s === "general" && i.path.startsWith("general"))).length;
+    // Ungespeichertes in einem anderen Entwurf als dem des offenen Bereichs (sonst zeigt es die Kopfzeile)
+    const current = this.draftOf(this.section);
+    const pending = (s: Section) => (s === "sites" || (SECTIONS[s] as SectionModule).draft !== undefined) && this.draftOf(s) !== current && this.draftOf(s).dirty(this);
     if (this.narrow) {
       return html`<select aria-label=${tx(h, "setup.section")} @change=${(e: Event) => this.goto((e.target as HTMLSelectElement).value as Section)}>
-        ${sections.map((s) => html`<option value=${s} .selected=${s === this.section}>${tx(h, `setup.nav.${s}`)}${errors(s) ? ` (${tx(h, "setup.sites.errors", { n: errors(s) })})` : ""}</option>`)}
+        ${sections.map(
+          (s) =>
+            html`<option value=${s} .selected=${s === this.section}>${tx(h, `setup.nav.${s}`)}${errors(s) ? ` (${tx(h, "setup.sites.errors", { n: errors(s) })})` : ""}${pending(s)
+                ? ` · ${tx(h, "setup.unsaved")}`
+                : ""}</option>`,
+        )}
       </select>`;
     }
     return html`<nav>
       ${sections.map(
         (s) => html`<button class="nav-item ${s === this.section ? "active" : ""}" aria-current=${s === this.section ? "page" : nothing} @click=${() => this.goto(s)}>
-          <ha-icon .icon=${SECTIONS[s].icon}></ha-icon><span class="grow">${tx(h, `setup.nav.${s}`)}</span>${errors(s) ? html`<span class="badge">${errors(s)}</span>` : nothing}
+          <ha-icon .icon=${SECTIONS[s].icon}></ha-icon><span class="grow">${tx(h, `setup.nav.${s}`)}</span>${pending(s)
+            ? html`<ha-icon icon="mdi:circle-medium" style="color: var(--warning-color, #ffa600)" title=${tx(h, "setup.unsaved")}></ha-icon>`
+            : nothing}${errors(s) ? html`<span class="badge">${errors(s)}</span>` : nothing}
         </button>`,
       )}
     </nav>`;
