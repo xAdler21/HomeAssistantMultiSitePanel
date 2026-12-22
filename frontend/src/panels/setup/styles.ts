@@ -371,7 +371,10 @@ export const styles = css`
   .create {
     display: flex;
     gap: 8px;
-    margin: -8px 0 16px;
+    margin: 12px 0 16px;
+  }
+  .field + .create {
+    margin-top: -8px; /* gehört zum Feld darüber */
   }
   .create input {
     flex: 1 1 auto;
@@ -446,7 +449,16 @@ export const styles = css`
     color: var(--secondary-text-color);
   }
   .row.issue {
+    flex-wrap: wrap; /* schmal: Knopf in die nächste Zeile statt aus dem Bild */
     padding: 4px 0;
+  }
+  .row.issue .name {
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .row.issue .btn {
+    margin-left: auto;
   }
   .issue.error ha-icon {
     color: var(--error-color, #db4437);

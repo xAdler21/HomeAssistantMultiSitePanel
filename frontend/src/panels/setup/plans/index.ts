@@ -80,7 +80,7 @@ function planList(p: SetupPanel, cfg: PlansConfig, own: Issue[], i: number) {
         </div>
       </div>`,
     )}
-    <div style="margin-top: 16px">${createRow(p, tl(h, "setup.plans.new"), add)}</div>
+    ${createRow(p, tl(h, "setup.plans.new"), add)}
   </section>`;
 }
 

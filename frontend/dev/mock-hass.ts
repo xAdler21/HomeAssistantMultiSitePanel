@@ -440,6 +440,8 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     "config/entity_registry/list": () => store.registry.entities.map(entityEntry),
     "config/entity_registry/update": (msg) => {
       const e = entry(store.registry.entities, (x) => x.entity_id === field(msg, "entity_id"), "Entity");
+      if (msg.area_id && e.device_id && !e.name && !msg.name)
+        throw wsError("invalid_info", "An entity without a name of its own cannot have an area of its own, set the area on its device instead"); // wie HA ab 2026.11
       assign(e, msg, ["area_id", "labels", "name"]);
       if ("hidden_by" in msg) e.hidden = msg.hidden_by != null;
       if ("disabled_by" in msg) e.disabled = msg.disabled_by != null;

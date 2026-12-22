@@ -47,6 +47,8 @@ interface Item {
   own: string | null;
   /** Bereich über das Gerät (bzw. übergeordnete Gerät) */
   inherited: string | null;
+  /** ohne eigenen Namen: HA erlaubt dann keinen eigenen Bereich, nur den des Geräts */
+  deviceOnly: boolean;
 }
 
 const domainOf = (id: string) => id.split(".")[0];
@@ -68,7 +70,7 @@ function items(p: SetupPanel): Item[] {
       const device = e.device_id ? h.devices[e.device_id] : undefined;
       // wie im Dashboard: Gerät, sonst übergeordnetes Gerät (Child Devices ab 2026.11)
       const parent = device?.parent_device_id ? h.devices[device.parent_device_id] : undefined;
-      return { id: e.entity_id, name: entityName(h, e.entity_id), device: e.device_id ?? null, own: e.area_id ?? null, inherited: device?.area_id ?? parent?.area_id ?? null };
+      return { id: e.entity_id, name: entityName(h, e.entity_id), device: e.device_id ?? null, own: e.area_id ?? null, inherited: device?.area_id ?? parent?.area_id ?? null, deviceOnly: !!e.device_id && !e.name };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -104,6 +106,8 @@ async function assignEntity(p: SetupPanel, it: Item, area: string | null) {
 async function assignDevice(p: SetupPanel, device: string, its: Item[], area: string | null) {
   const h = p.hass;
   try {
+    // Alte Einträge aus der Zeit vor der HA-Regel: eigener Bereich ohne eigenen Namen würde den des Geräts verdecken
+    for (const it of its) if (it.deviceOnly && it.own) await h.callWS({ type: "config/entity_registry/update", entity_id: it.id, area_id: null });
     await h.callWS({ type: "config/device_registry/update", device_id: device, area_id: area });
     its.forEach((it) => p.assign.done.add(it.id));
     p.toast(area ? tx(h, "setup.assign.done", { name: deviceName(h, device), area: areaName(h, area) }) : tx(h, "setup.assign.cleared", { name: deviceName(h, device) }));
@@ -151,7 +155,7 @@ export function renderAssign(p: SetupPanel) {
     const domain = domainOf(it.id);
     const area = it.own ?? it.inherited;
     const outside = !!area && !inSites.has(area);
-    const note = [it.id, !it.own && area ? tx(h, "setup.assign.from_device") : "", outside ? tx(h, "setup.assign.outside") : ""].filter(Boolean).join(" · ");
+    const note = [it.id, it.deviceOnly ? tx(h, "setup.assign.whole_device") : !it.own && area ? tx(h, "setup.assign.from_device") : "", outside ? tx(h, "setup.assign.outside") : ""].filter(Boolean).join(" · ");
     const empty = it.device ? tx(h, "setup.assign.inherit", { area: areaName(h, it.inherited) || tx(h, "setup.assign.no_area") }) : tx(h, "setup.assign.no_area");
     return html`<div class="row entity ${s.done.has(it.id) ? "done" : ""}">
       <ha-icon .icon=${(st?.attributes.icon as string | undefined) || ICONS[domain] || "mdi:shape"}></ha-icon>
@@ -159,7 +163,9 @@ export function renderAssign(p: SetupPanel) {
       ${FINDABLE.includes(domain)
         ? iconButton("mdi:lightbulb-on-outline", tx(h, "setup.assign.find"), () => void find(p, it.id), s.busy.has(it.id) || !st || st.state === "unavailable")
         : nothing}
-      ${areaSelect(p, it.own, empty, it.name, (a) => void assignEntity(p, it, a))}
+      ${it.deviceOnly
+        ? areaSelect(p, it.own ?? h.devices[it.device!]?.area_id ?? null, parentArea(h, it.device!), it.name, (a) => void assignDevice(p, it.device!, all.filter((x) => x.device === it.device), a))
+        : areaSelect(p, it.own, empty, it.name, (a) => void assignEntity(p, it, a))}
     </div>`;
   };
 

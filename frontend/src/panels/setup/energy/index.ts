@@ -97,7 +97,7 @@ function nodeList(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
       </div>`,
     )}
     ${unknownMedia(p, rows)}
-    <div style="margin-top: 16px">${createRow(p, te(h, "setup.energy.new"), add)}</div>
+    ${createRow(p, te(h, "setup.energy.new"), add)}
   </section>`;
 }
 

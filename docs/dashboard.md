@@ -27,7 +27,7 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
 
 | Pfad | Inhalt |
 |---|---|
-| `start` | Kopf: `markdown` „Hallo {{ user }}“. Sektionen: Wetter (nur mit `general.weather`), Standorte (`multisite-site-card` je Standort; ohne Standorte stattdessen der Hinweis unten), Favoriten (Label `general.favorite_label`), Hinweise |
+| `start` | Kopf: `markdown` „Hallo {{ user }}“. Sektionen: Wetter (nur mit `general.weather`, und wenn es die Entität gibt), Standorte (`multisite-site-card` je Standort; ohne Standorte stattdessen der Hinweis unten), Favoriten (Label `general.favorite_label`), Hinweise |
 | `orte` | alle `multisite-site-card` |
 | `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich (`extra_areas`: ohne die Bereiche der eigenen Etagen) einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
 | `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |

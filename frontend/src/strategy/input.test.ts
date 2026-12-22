@@ -57,6 +57,13 @@ test("Der Rust-Kern nimmt die Eingabe an: Standort-View, Etagen-Subview, navbar"
   assert.ok(generate(true).views.every((v) => v.sections.at(-1)?.cards[0].type === "custom:navbar-card"));
 });
 
+test("Wetterkarte nur, wenn es die Entität gibt", () => {
+  const sites = (weather: string) => ({ ...payload, sites: { ...payload.sites, general: { ...payload.sites.general, weather } } }) as typeof payload;
+  const weather = (id: string) => strategyInput(sites(id), hass, { navbar: false, energy: true }).config.general.weather;
+  assert.equal(weather("weather.fehlt"), null);
+  assert.equal(weather("light.lampe"), "light.lampe");
+});
+
 test("navbar-card als Ressource, Fehler-Dashboard", () => {
   assert.equal(hasNavbarResource([{ url: "/hacsfiles/lovelace-navbar-card/navbar-card.js?hacstag=1" }]), true);
   assert.equal(hasNavbarResource([{ url: "/local/andere.js" }]), false);

@@ -94,6 +94,41 @@ async ([v04, dashboard]) => {
 }
 """
 
+# Im Einrichtungs-Panel: einer Lampe ohne eigenen Namen einen anderen Raum geben; Ergebnis: neuer Raum des Geräts
+ASSIGN = """
+async (panel) => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  panel.goto("assign");
+  panel.assign.open = false;
+  panel.requestUpdate();
+  await wait(1000);
+  const { hass } = panel;
+  const light = Object.values(hass.entities).find((e) => e.entity_id.startsWith("light.") && e.device_id && !e.name);
+  if (!light) return "keine Lampe ohne eigenen Namen gefunden";
+  const row = [...panel.renderRoot.querySelectorAll(".row.entity")].find((r) => r.textContent.includes(light.entity_id));
+  const select = row.querySelector("select");
+  const old = hass.devices[light.device_id].area_id;
+  if (select.value !== old) return `zeigt ${select.value} statt ${old}`;
+  const area = [...select.options].find((o) => o.value && o.value !== old).value;
+  select.value = area;
+  select.dispatchEvent(new Event("change"));
+  await wait(2000);
+  const now = panel.hass.devices[light.device_id].area_id;
+  return now === area ? "" : `Raum ist ${now} statt ${area}`;
+}
+"""
+
+# Im Einrichtungs-Panel: anderswo speichern; die offene Seite muss es über ihr Abo mitbekommen
+SAVE_ELSEWHERE = """
+async (panel, name) => {
+  const config = structuredClone(panel.saved);
+  config.sites[0].name = name;
+  await panel.hass.callWS({ type: "multisite_panel/sites/save", config });
+  await new Promise((r) => setTimeout(r, 1000));
+  return panel.saved.sites[0].name;
+}
+"""
+
 # In der Seite: alle Elemente samt Shadow-DOM durchsehen
 SCAN = """
 () => {
@@ -196,6 +231,28 @@ def run(page: Page, shots: Path) -> list[str]:
         sections.select_option(section)
         page.wait_for_timeout(1500)
         look(f"einrichtung-{section}")
+
+    panel = page.locator("multisite-setup-panel")
+    if problem := panel.evaluate(ASSIGN):
+        problems.append(f"Raum zuordnen: {problem}")
+    look("raum-zugeordnet")
+
+    panel.evaluate(
+        """(panel) => panel.hass.fetchWithAuth("/api/config/config_entries/entry/probe/reload", { method: "POST" })"""
+    )
+    page.wait_for_timeout(3000)
+    if (name := panel.evaluate(SAVE_ELSEWHERE, "Nach Neuladen")) != "Nach Neuladen":
+        problems.append(f"Nach dem Neuladen der Integration zeigt die offene Seite {name}")
+
+    panel.evaluate(
+        """(panel) => void panel.hass.callService("homeassistant", "restart").catch(() => undefined)"""
+    )
+    page.wait_for_function("!document.querySelector('home-assistant').hass.connected", timeout=60000)
+    page.wait_for_function("document.querySelector('home-assistant').hass.connected", timeout=180000)
+    page.wait_for_timeout(20000)
+    if (name := panel.evaluate(SAVE_ELSEWHERE, "Nach Neustart")) != "Nach Neustart":
+        problems.append(f"Nach dem Neustart von HA zeigt die offene Seite {name}")
+    look("nach-neustart")
 
     visit("/automaton", "automaton")
     page.locator("multisite-automaton-panel").get_by_text("Probe", exact=True).first.click()

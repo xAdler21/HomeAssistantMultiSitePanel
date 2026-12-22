@@ -36,8 +36,11 @@ export function registrySnapshot(hass: Hass) {
 }
 
 export function strategyInput(payload: ConfigPayload, hass: Hass, options: { navbar: boolean; energy: boolean }) {
+  const { general } = payload.sites;
+  // Fehlende Wetter-Entität: keine große Fehlerkarte auf der Startseite, die Diagnose meldet sie
+  const weather = general?.weather && hass.states[general.weather] ? general.weather : null;
   return {
-    config: payload.sites,
+    config: { ...payload.sites, general: { ...general, weather } },
     registry: registrySnapshot(hass),
     user: { id: hass.user?.id ?? "", is_admin: hass.user?.is_admin ?? false },
     options,
