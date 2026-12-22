@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   # Probebau (nur Artefakt, kein Release), wenn sich dieser Ablauf ändert
   push:
-    paths: [.github/workflows/release.yml]
+    paths: [.github/workflows/release.yml, werkzeuge/ha_probe.py]
 
 permissions:
   contents: write
@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p native/${{ matrix.dir }}
           unzip -j wheels/*.whl 'multisite_core/*.so' -d native/${{ matrix.dir }}
-          mv native/${{ matrix.dir }}/*.so native/${{ matrix.dir }}/multisite_core.abi3.so
+          test -f native/${{ matrix.dir }}/multisite_core.abi3.so
       - uses: actions/upload-artifact@v5
         with:
           name: native-${{ matrix.dir }}
@@ -69,12 +69,37 @@ jobs:
           cd custom_components/multisite_panel
           find . -name __pycache__ -prune -exec rm -rf {} +
           zip -r ../../multisite_panel.zip .
-      - name: An das Release hängen
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" multisite_panel.zip --clobber
       - uses: actions/upload-artifact@v5
         with:
           name: multisite_panel
           path: multisite_panel.zip
+
+  probe:
+    name: Start in HA ${{ matrix.ha }} (${{ matrix.os }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, ha: "2026.11" }
+          - { os: ubuntu-24.04-arm, ha: stable }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: multisite_panel
+      - run: unzip -q multisite_panel.zip -d paket
+      - run: python3 werkzeuge/ha_probe.py paket ghcr.io/home-assistant/home-assistant:${{ matrix.ha }}
+
+  publish:
+    name: An das Release hängen
+    needs: probe
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: multisite_panel
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" multisite_panel.zip --clobber -R "${{ github.repository }}"
