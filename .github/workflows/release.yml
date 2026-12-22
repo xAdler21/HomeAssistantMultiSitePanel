@@ -29,7 +29,10 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       # zig wie in werkzeuge/deploy.ps1: ohne Abhängigkeit von libgcc_s, die im HA-Container fehlt
-      - run: pipx run --spec "maturin[zig]>=1.9,<2" maturin build --release --strip --zig --target ${{ matrix.target }} --compatibility ${{ matrix.compat }} -m rust/py/Cargo.toml -i 3.13 -o wheels
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/venv" && . "$RUNNER_TEMP/venv/bin/activate"
+          pip install -q "maturin[zig]>=1.9,<2"
+          maturin build --release --strip --zig --target ${{ matrix.target }} --compatibility ${{ matrix.compat }} -m rust/py/Cargo.toml -i 3.13 -o wheels
       - name: Modul aus dem Wheel holen
         run: |
           mkdir -p native/${{ matrix.dir }}
