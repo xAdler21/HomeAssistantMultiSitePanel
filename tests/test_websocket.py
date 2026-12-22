@@ -40,7 +40,7 @@ async def test_subscribe_and_save(hass: HomeAssistant, hass_ws_client: WebSocket
     assert (await client.receive_json())["success"]
     first = (await client.receive_json())["event"]
     assert first["sites"]["sites"] == []
-    assert first["version"] == "1.0.0"
+    assert first["version"] == "1.0.1"
 
     await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": SITES})
     updated = (await client.receive_json())["event"]
