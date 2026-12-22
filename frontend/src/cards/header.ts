@@ -2,7 +2,7 @@
 // Kopfleiste von HA aus, solange ihr View offen ist; der Streifen hinter Uhr und Akku bleibt abgedeckt.
 // Dieselbe Breite wie bei navbar-card (desktop.min_width 768), ab dort steht die Kopfleiste wie gewohnt da.
 const CSS = `@media (max-width: 767px) {
-  :not(.edit-mode) > .header > .toolbar { display: none; }
+  :not(.edit-mode) > .header .toolbar { display: none; }
   :not(.edit-mode) > hui-view-container { --header-height: 0px; }
 }`;
 
