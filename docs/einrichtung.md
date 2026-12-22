@@ -32,7 +32,8 @@ Mit **Entwurf** bleibt ein Standort aus dem Dashboard heraus, bis er fertig ist.
 Beim **Symbol** tippst du ein Stichwort auf Englisch ein (z. B. `house`, `garage`) und wählst aus der Liste.
 
 Am PC (ab 1200 px Breite) zeigt rechts ein Handy das echte Dashboard mit deinen Änderungen, noch bevor du speicherst.
-Dafür muss das Dashboard aus Schritt 4 schon angelegt sein. Schalter im Handy schalten wirklich.
+Dafür muss das Dashboard aus Schritt 4 schon angelegt sein. In der Companion-App am Mac und iPad gibt es die
+Vorschau nicht, nur im Browser. Schalter im Handy schalten wirklich.
 
 ## 3. Lichter und andere Geräte hinzufügen
 
@@ -68,7 +69,8 @@ Tippst du auf **Kontrolle übernehmen**, wird das Dashboard fest gespeichert und
 
 Ist die Karte **navbar-card** aus dem Marketplace installiert, bekommt das Dashboard unten eine Leiste. Am Handy
 verschwindet dafür die Kopfleiste von Home Assistant; die Seitenleiste öffnest du über **Menü**. Magst du lieber die
-Tabs oben, ergänze unter `strategy:` die Zeile `navbar: false`.
+Tabs oben, ergänze unter `strategy:` die Zeile `navbar: false`. Den Stift zum Bearbeiten findest du am PC, oder wenn
+du das iPhone quer hältst.
 
 Optionen und Karten beschreibt [dashboard.md](dashboard.md).
 

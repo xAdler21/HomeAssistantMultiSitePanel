@@ -1,5 +1,5 @@
 // Handy-Vorschau der Einrichtung: das echte Dashboard läuft in einem iframe. Der Rahmen trägt den ungespeicherten
-// Entwurf, subscribeConfig (ws.ts) legt ihn dort über die gespeicherte Konfiguration.
+// Entwurf, cards/config.ts legt ihn dort über die gespeicherte Konfiguration.
 import type { ConfigPayload } from "./types.ts";
 
 export type PreviewDraft = Partial<Pick<ConfigPayload, "sites" | "energy" | "plans">>;

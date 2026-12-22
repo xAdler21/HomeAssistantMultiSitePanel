@@ -25,8 +25,13 @@ export class HeaderCard extends HTMLElement {
     let root = this.getRootNode();
     while (root instanceof ShadowRoot && root.host.localName !== "hui-root") root = root.host.getRootNode();
     if (!(root instanceof ShadowRoot)) return; // andere Umgebung, z. B. die Kartenauswahl
-    this.#style = Object.assign(document.createElement("style"), { textContent: CSS });
-    root.append(this.#style);
+    const hui = root;
+    // fehlt navbar-card (z. B. deinstalliert, Dashboard aber fest gespeichert), bleibt die Kopfleiste da
+    void customElements.whenDefined("navbar-card").then(() => {
+      if (!this.isConnected || this.#style?.isConnected) return;
+      this.#style = Object.assign(document.createElement("style"), { textContent: CSS });
+      hui.append(this.#style);
+    });
   }
 
   disconnectedCallback(): void {

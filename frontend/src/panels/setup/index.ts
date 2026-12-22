@@ -14,7 +14,7 @@ import {
   type History, type Label, type StoredDraft,
 } from "./logic.ts";
 import { heatingSection } from "./heating/index.ts";
-import { previewDraft } from "./phone.ts";
+import { phonePossible, previewDraft } from "./phone.ts";
 import { plansSection } from "./plans/index.ts";
 import { renderPreview, renderSites } from "./sites.ts";
 import { styles } from "./styles.ts";
@@ -417,7 +417,7 @@ export class SetupPanel extends LitElement {
     const hasErrors = d.hasErrors(this);
     const mod: SectionModule = SECTIONS[this.section];
     const preview = ready && mod.preview ? mod.preview(this) : nothing;
-    const phone = ready && !this.narrow && this.wide.matches ? mod.phone?.(this) : undefined;
+    const phone = phonePossible && ready && !this.narrow && this.wide.matches ? mod.phone?.(this) : undefined;
     const aside = phone !== undefined || preview !== nothing;
     const banner = (text: string, actions: unknown) => html`<div class="banner ${this.narrow ? "narrow-banner" : ""}" role="status"><span class="grow">${text}</span>${actions}</div>`;
     return html`

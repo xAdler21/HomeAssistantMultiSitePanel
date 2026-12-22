@@ -251,13 +251,32 @@ def check_phone(page: Page, look: Any) -> list[str]:
         page.locator("multisite-setup-panel").evaluate(
             "(p) => p.edit({ ...p.draft, sites: p.draft.sites.map((s, k) => (k ? s : { ...s, name: 'Nur Entwurf' })) })"
         )
-        frame.get_by_text("Nur Entwurf").first.wait_for(timeout=10000)
+        frame.locator("hui-view-header").get_by_text("Nur Entwurf").first.wait_for(timeout=10000)
+        # neuer, noch nicht gespeicherter Standort: das Handy muss zu ihm wechseln
+        page.locator("multisite-setup-panel").evaluate(
+            """(p) => {
+              const { sites } = p.draft;
+              p.edit({ ...p.draft, sites: [...sites, { ...sites[0], id: "neu", name: "Ganz neu" }] });
+              p.site = sites.length;
+            }"""
+        )
+        page.wait_for_timeout(4000)
+        shown = frame.locator("hui-root").evaluate(
+            "(r) => r.lovelace.config.views[r.shadowRoot.querySelector('hui-view').index].path"
+        )
+        if shown != "neu":
+            problems.append(f"Handy-Vorschau zeigt {shown} statt des neuen Standorts")
     except TimeoutError as err:
         problems.append(f"Handy-Vorschau: {err}"[:400])
     page.wait_for_timeout(1000)
     look("einrichtung-handy")
     icon = page.locator("multisite-icon-picker input").first
     icon.click()
+    page.wait_for_timeout(1000)
+    before = icon.input_value()
+    icon.press("Enter")
+    if icon.input_value() != before:
+        problems.append(f"Symbolauswahl: Enter ohne Eingabe ändert {before} in {icon.input_value()}")
     icon.fill("garage")
     if not page.locator("multisite-icon-picker").get_by_text("mdi:garage-open", exact=True).count():
         page.wait_for_timeout(3000)

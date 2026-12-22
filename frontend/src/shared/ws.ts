@@ -1,5 +1,4 @@
 // Websocket-Befehle der Integration (Präfix multisite_panel/), siehe docs/architektur.md 3.
-import { DRAFT_EVENT, previewFrame } from "./preview.ts";
 import type { ApiError, ConfigPayload, EnergyConfig, HomeAssistant, Issue, SitesConfig } from "./types.ts";
 
 /** Abmelden schickt HA einen Befehl; reißt die Verbindung dabei ab, lehnt HA ihn ab. Das Abo ist dann ohnehin weg. */
@@ -40,20 +39,8 @@ export async function subscribe<T>(hass: HomeAssistant, onChange: (msg: T) => vo
   };
 }
 
-export async function subscribeConfig(hass: HomeAssistant, onChange: (payload: ConfigPayload) => void): Promise<() => void> {
-  const msg = { type: "multisite_panel/config/subscribe" };
-  const frame = previewFrame();
-  if (!frame) return subscribe(hass, onChange, msg);
-  // Handy-Vorschau der Einrichtung: der Entwurf liegt über dem gespeicherten Stand
-  let saved: ConfigPayload | undefined;
-  const push = () => saved && onChange({ ...saved, ...frame.multisiteDraft });
-  const unsub = await subscribe<ConfigPayload>(hass, (payload) => { saved = payload; push(); }, msg);
-  frame.addEventListener(DRAFT_EVENT, push);
-  return () => {
-    frame.removeEventListener(DRAFT_EVENT, push);
-    unsub();
-  };
-}
+export const subscribeConfig = (hass: HomeAssistant, onChange: (payload: ConfigPayload) => void): Promise<() => void> =>
+  subscribe(hass, onChange, { type: "multisite_panel/config/subscribe" });
 
 /** Label-Register geändert (das Ereignis nennt nur die ID, neu laden macht der Aufrufer); wie subscribeEvents in HA. */
 export const subscribeLabels = (hass: HomeAssistant, onChange: () => void): Promise<() => void> =>
