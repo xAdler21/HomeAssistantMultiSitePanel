@@ -2,12 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { clip, dotSeconds, edgePath, strokeWidth } from "./geometry.ts";
 
+const at = (x: number, y: number) => ({ x, y, width: 160, height: 64 });
+
 test("edgePath: rechter Rand → linker Rand, Mitte der Höhe", () => {
-  assert.equal(edgePath({ x: 0, y: 0 }, { x: 240, y: 88 }), "M160 32C200 32 200 120 240 120");
+  assert.equal(edgePath(at(0, 0), at(240, 88)), "M160 32C200 32 200 120 240 120");
 });
 
 test("edgePath: Ziel links vom Quellknoten holt weiter aus", () => {
-  assert.equal(edgePath({ x: 300, y: 0 }, { x: 0, y: 0 }), "M460 32C690 32 -230 32 0 32");
+  assert.equal(edgePath(at(300, 0), at(0, 0)), "M460 32C690 32 -230 32 0 32");
 });
 
 test("strokeWidth: dünn ohne Wert, dick bei der größten Leistung, Vorzeichen egal", () => {

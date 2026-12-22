@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::Deserialize;
 
-use crate::model::{EnergyConfig, Medium, Node};
+use crate::model::{EnergyConfig, Kind, Medium, Node};
 
 /// `{"medium": str, "site": str | null, "root": str | null}`: genau ein Medium (Pflicht). Listen, ein
 /// fehlendes Medium oder ein `root`, das es im Medium nicht gibt, lehnt die API mit `invalid_filter` ab.
@@ -97,6 +97,22 @@ impl<'a> Sub<'a> {
         self.parents[v].len() == 1
     }
 
+    /// Gruppe ohne eigenen Zähler: zählt über ihre Mitglieder
+    pub fn transparent(&self, v: usize) -> bool {
+        self.nodes[v].kind == Kind::Group && !self.nodes[v].measurement.is_measured()
+    }
+
+    /// Werte der Kinder für Rest und Summen; Kinder mit mehreren Eltern gelten als unbekannt.
+    pub fn kids(&self, v: usize, value: &[Option<f64>]) -> Vec<Option<f64>> {
+        (self.children[v].iter())
+            .flat_map(|&c| match self.single_parent(c) {
+                false => vec![None],
+                true if self.transparent(c) && !self.children[c].is_empty() => self.kids(c, value),
+                true => vec![value[c]],
+            })
+            .collect()
+    }
+
     pub fn topo(&self) -> Vec<usize> {
         kahn(&self.parents, &self.children)
     }
@@ -108,7 +124,7 @@ impl<'a> Sub<'a> {
 
 /// Von `start` aus über `links` erreichbare Knoten (inklusive `start`); `step` entscheidet, ob ein Nachbar
 /// mitgeht.
-fn reach(
+pub(crate) fn reach(
     links: &[Vec<usize>],
     start: impl Iterator<Item = usize>,
     step: impl Fn(usize) -> bool,

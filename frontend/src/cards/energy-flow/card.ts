@@ -4,13 +4,13 @@ import { html, css, nothing, svg, type PropertyValues } from "lit";
 import type { EnergyConfig, EnergyNode } from "../../shared/types.ts";
 import { apiError } from "../../shared/ws.ts";
 import { EnergyBase } from "./base.ts";
-import { MEDIUM_COLOR, NODE_H, NODE_W, clip, dotSeconds, edgePath, strokeWidth, type Point } from "./geometry.ts";
+import { MEDIUM_COLOR, clip, dotSeconds, edgePath, strokeWidth, type Place } from "./geometry.ts";
 import { te, mediumName } from "./texts.ts";
 import { formatPower, langOf, powerSensors, powerValues, sensorsChanged } from "./units.ts";
 
 type Status = "ok" | "planned" | "none" | "estimated" | "partial" | "unavailable";
 interface Layout {
-  nodes: Record<string, { x: number; y: number; layer: number }>;
+  nodes: Record<string, Place & { layer: number }>;
   width: number;
   height: number;
   /** dieselbe Topologie als Liste fürs Handy */
@@ -35,9 +35,7 @@ const MIN_SCALE = 0.8;
 const COMPACT = 420;
 
 class FlowCardContent extends EnergyBase {
-  static properties = { ...EnergyBase.properties, energy: { attribute: false }, width: { state: true } };
-  /** Entwurf aus dem Einrichtungs-Panel statt der gespeicherten Konfiguration */
-  declare energy?: EnergyConfig;
+  static properties = { ...EnergyBase.properties, width: { state: true } };
   declare width: number;
   #size = new ResizeObserver(([entry]) => (this.width = Math.round(entry.contentRect.width)));
   #energy?: EnergyConfig;
@@ -75,7 +73,7 @@ class FlowCardContent extends EnergyBase {
     const { hass, config, payload, core } = this;
     if (!hass || !config?.medium || !payload || !core) return;
     const filter = JSON.stringify({ medium: config.medium, site: config.site || null, root: config.root || null });
-    const energy = this.energy ?? payload.energy;
+    const { energy } = payload;
     try {
       if (energy !== this.#energy || filter !== this.#filter) {
         this.#energy = energy;
@@ -112,7 +110,7 @@ class FlowCardContent extends EnergyBase {
     const layout = this.#layout;
     const flow = this.#flow;
     if (!layout || !flow || !Object.keys(flow.nodes).length) return message(te(hass, "energy.empty"));
-    const { nodes } = this.energy ?? payload.energy;
+    const { nodes } = payload.energy;
     return this.frame(title, this.width > 0 && this.width < COMPACT ? this.#groups(layout, flow, nodes) : this.#diagram(layout, flow, nodes));
   }
 
@@ -122,19 +120,26 @@ class FlowCardContent extends EnergyBase {
     const rests: FlowEdge[] = flow.rest
       .filter((r) => layout.nodes[r.parent] && layout.nodes[`rest:${r.parent}`])
       .map((r) => ({ from: r.parent, to: `rest:${r.parent}`, power: r.power, direction: Math.sign(r.power) }));
-    const edges = [...flow.edges, ...rests].filter((e) => layout.nodes[e.from] && layout.nodes[e.to]);
+    const framed = (id: string) => nodes.get(id)?.kind === "group";
+    // Kanten einer Gruppe zu ihren Mitgliedern zeigt der Rahmen
+    const edges = [...flow.edges.filter((e) => !framed(e.from)), ...rests].filter((e) => layout.nodes[e.from] && layout.nodes[e.to]);
     const max = Math.max(1, ...edges.map((e) => Math.abs(e.power ?? 0)));
     const [w, h] = [layout.width + 2 * PAD, layout.height + 2 * PAD];
     const color = MEDIUM_COLOR[this.config?.medium ?? ""] ?? "var(--primary-color)";
     return html`<div class="scroll">
       <svg viewBox="${-PAD} ${-PAD} ${w} ${h}" style="--c: ${color}; min-width: ${w * MIN_SCALE}px; max-width: ${w * 1.25}px" role="img"
         aria-label=${mediumName(this.hass, this.config?.medium ?? "")}>
+        ${Object.keys(flow.nodes).map((id) => {
+          const at = layout.nodes[id];
+          return at && framed(id) ? svg`<rect class="frame" x=${at.x} y=${at.y} width=${at.width} height=${at.height} rx="14"></rect>` : nothing;
+        })}
         ${edges.map((e) => this.#edge(e, layout, max))}
         ${Object.entries(flow.nodes).map(([id, f]) => {
           const at = layout.nodes[id];
           const node = nodes.get(id);
           if (!at || !node) return nothing;
-          return this.#node(at, node.name || id, f.status, this.#value(f.status, f.power, node, lang), node.sensors.power);
+          const value = this.#value(f.status, f.power, node, lang);
+          return framed(id) ? this.#frameHead(at, node, f.power === null ? "" : value) : this.#node(at, node.name || id, f.status, value, node.sensors.power);
         })}
         ${rests.map((r) => this.#node(layout.nodes[r.to], te(this.hass, "energy.untracked"), "rest", formatPower(r.power ?? 0, lang)))}
       </svg>
@@ -179,7 +184,8 @@ class FlowCardContent extends EnergyBase {
     if (power === null) return te(this.hass, node.sensors.power ? "energy.status.unavailable" : "energy.no_power_sensor");
     const text = formatPower(power, lang);
     if (status === "estimated") return `≈ ${text}`;
-    return status === "partial" ? `${text} · ${te(this.hass, "energy.status.partial")}` : text;
+    // Gruppe: Welches Mitglied fehlt, steht schon in ihrem Rahmen
+    return status === "partial" && node.kind !== "group" ? `${text} · ${te(this.hass, "energy.status.partial")}` : text;
   }
 
   #edge(e: FlowEdge, layout: Layout, max: number) {
@@ -193,7 +199,17 @@ class FlowCardContent extends EnergyBase {
     </g>`;
   }
 
-  #node(at: Point, name: string, cls: string, value: string, sensor?: string | null) {
+  /** Kopfzeile einer Gruppe: Name links, Summe rechts */
+  #frameHead(at: Place, node: EnergyNode, value: string) {
+    const open = node.sensors.power ? () => this.moreInfo(node.sensors.power) : nothing;
+    return svg`<g transform="translate(${at.x} ${at.y})" class=${open === nothing ? "" : "tap"} @click=${open}>
+      <title>${node.name || node.id}${value ? `: ${value}` : ""}</title>
+      <text class="name" x="20" y="26">${clip(node.name || node.id, Math.floor((at.width - 40) / 7.5) - value.length)}</text>
+      <text class="value" x=${at.width - 20} y="26" text-anchor="end">${value}</text>
+    </g>`;
+  }
+
+  #node(at: Place, name: string, cls: string, value: string, sensor?: string | null) {
     const open = sensor ? () => this.moreInfo(sensor) : undefined;
     const key = (ev: KeyboardEvent) => {
       if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -203,7 +219,7 @@ class FlowCardContent extends EnergyBase {
     return svg`<g class="node ${cls} ${open ? "tap" : ""}" transform="translate(${at.x} ${at.y})" role=${open ? "button" : nothing}
       tabindex=${open ? 0 : nothing} aria-label="${name}: ${value}" @click=${open ?? nothing} @keydown=${open ? key : nothing}>
       <title>${name}: ${value}</title>
-      <rect width=${NODE_W} height=${NODE_H} rx="10"></rect>
+      <rect width=${at.width} height=${at.height} rx="10"></rect>
       <text class="name" x="12" y="26">${clip(name, 20)}</text>
       <text class="value" x="12" y="47">${clip(value, 22)}</text>
     </g>`;
@@ -214,12 +230,13 @@ class FlowCardContent extends EnergyBase {
     css`
       .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -16px; padding: 0 16px; }
       svg { display: block; width: 100%; height: auto; margin: 0 auto; font-family: inherit; }
+      .frame { fill: color-mix(in srgb, var(--c) 7%, transparent); stroke: var(--c); stroke-opacity: 0.5; stroke-width: 1.5px; }
+      .tap { cursor: pointer; }
       .node rect { fill: var(--card-background-color, #fff); stroke: var(--divider-color, #e0e0e0); stroke-width: 1.5px; }
       .node.ok rect, .node.partial rect, .node.estimated rect { stroke: var(--c); }
       .node.none rect, .node.planned rect, .node.rest rect { stroke-dasharray: 5 4; }
       .node.unavailable rect { stroke: var(--warning-color, #ffa600); }
       .node.rest rect { fill: none; }
-      .node.tap { cursor: pointer; }
       .node.tap:focus-visible { outline: none; }
       .node.tap:focus-visible rect { stroke: var(--primary-color); stroke-width: 3px; }
       @media (hover: hover) { .node.tap:hover rect { fill: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, #fff)); } }

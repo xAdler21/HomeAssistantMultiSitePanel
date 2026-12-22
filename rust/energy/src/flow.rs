@@ -73,21 +73,23 @@ pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: 
             n.measurement.is_measured().then_some(w)
         })
         .collect();
-    let edge_power = |to: usize| {
-        if sub.single_parent(to) {
-            power[to]
-        } else {
-            None
-        }
-    };
+    // Gruppe ohne eigenen Zähler: Summe der bekannten Mitglieder, `true` = alle bekannt
+    let sums: Vec<Option<(f64, bool)>> = (0..sub.nodes.len())
+        .map(|v| {
+            let kids = sub.transparent(v).then(|| sub.kids(v, &power))?;
+            let known = kids.iter().any(Option::is_some);
+            known.then(|| (kids.iter().flatten().sum(), !kids.contains(&None)))
+        })
+        .collect();
+    let shown = |v: usize| power[v].or(sums[v].map(|s| s.0));
 
-    let nodes = sub
-        .nodes
-        .iter()
-        .zip(&power)
-        .filter(|(n, _)| view.contains(&n.id))
-        .map(|(n, &p)| {
+    let nodes = (sub.nodes.iter().enumerate())
+        .filter(|(_, n)| view.contains(&n.id))
+        .map(|(v, n)| {
+            let p = shown(v);
             let status = match (n.measurement, p) {
+                _ if sums[v].is_some_and(|s| s.1) => Status::Ok,
+                _ if sums[v].is_some() => Status::Partial,
                 (Measurement::None, _) => Status::None,
                 (Measurement::Planned, _) => Status::Planned,
                 (_, None) => Status::Unavailable,
@@ -111,7 +113,7 @@ pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: 
         .iter()
         .filter(|&&(a, b)| view.contains(&sub.nodes[a].id) && view.contains(&sub.nodes[b].id))
         .map(|&(a, b)| {
-            let p = edge_power(b);
+            let p = sub.single_parent(b).then(|| shown(b)).flatten();
             FlowEdge {
                 from: sub.nodes[a].id.clone(),
                 to: sub.nodes[b].id.clone(),
@@ -125,7 +127,7 @@ pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: 
         .filter(|&v| view.contains(&sub.nodes[v].id))
         .filter_map(|v| {
             let parent = power[v]?;
-            let kids: Vec<Option<f64>> = sub.children[v].iter().map(|&c| edge_power(c)).collect();
+            let kids = sub.kids(v, &power);
             if kids.is_empty() {
                 return None;
             }
@@ -159,6 +161,44 @@ mod tests {
             .iter()
             .find(|e| e.from == from && e.to == to)
             .unwrap()
+    }
+
+    #[test]
+    fn group_counts_through_its_members() {
+        let node = |id: &str, kind: &str, measurement: &str| json!({"id": id, "medium": "electricity", "kind": kind, "measurement": measurement});
+        let mut cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [node("z", "meter", "full"), node("g", "group", "none"),
+                      node("halle", "building", "full"), node("haus", "building", "full"), node("x", "building", "full")],
+            "edges": [{"from": "z", "to": "g"}, {"from": "g", "to": "halle"}, {"from": "g", "to": "haus"}, {"from": "z", "to": "x"}]
+        }))
+        .unwrap();
+        let all = json!({"z": 1000.0, "halle": 300.0, "haus": 200.0, "x": 400.0});
+        let f = flow(&cfg, &values(all.clone()), &electricity());
+        assert_eq!(f.nodes["g"].power, Some(500.0));
+        assert_eq!(f.nodes["g"].status, Status::Ok);
+        assert_eq!(edge(&f, "z", "g").power, Some(500.0));
+        assert_eq!(
+            f.rest,
+            [Rest {
+                parent: "z".into(),
+                power: 100.0
+            }]
+        );
+        // ein Mitglied unbekannt: Teilsumme, der Rest zieht das bekannte trotzdem ab
+        let part = json!({"z": 1000.0, "halle": 300.0, "x": 400.0});
+        let f = flow(&cfg, &values(part), &electricity());
+        assert_eq!(f.nodes["g"].status, Status::Partial);
+        assert_eq!(f.rest[0].power, 300.0);
+        // eigener Zähler an der Gruppe: der gilt, die Gruppe bekommt selbst einen Rest
+        cfg.nodes[1].measurement = Measurement::Full;
+        let mut own = all;
+        own["g"] = json!(550.0);
+        let f = flow(&cfg, &values(own), &electricity());
+        assert_eq!(f.nodes["g"].power, Some(550.0));
+        let rest: Vec<(&str, f64)> = (f.rest.iter())
+            .map(|r| (r.parent.as_str(), r.power))
+            .collect();
+        assert_eq!(rest, [("z", 50.0), ("g", 50.0)]);
     }
 
     #[test]

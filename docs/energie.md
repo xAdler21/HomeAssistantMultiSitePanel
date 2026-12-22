@@ -7,9 +7,14 @@ Ergänzt Plan Abschnitt 7 und den Vertrag in [architektur.md](architektur.md) 2.
 `EnergyConfig = {nodes, edges, heating_systems}` (Store `multisite_panel.energy`, Version 1), ein Graph über
 alle Standorte. Kanten zeigen in Versorgungsrichtung (vom Netz weg). Knoten haben `medium`
 (electricity, heat, gas, oil, wood, water), `kind` (grid, pv, battery, meter, distribution, building,
-consumer, generator, boiler, heating_circuit, dhw, fuel_store), `measurement` (full, partial, estimated,
+consumer, generator, boiler, heating_circuit, dhw, fuel_store, group), `measurement` (full, partial, estimated,
 none, planned; Standard none), `sensors`, optional `site`, `floor`, `note`, `position` und `review`.
 Unbekannte Schlüssel bleiben auf jeder Ebene erhalten.
+
+Eine **Gruppe** (`kind: group`) fasst Knoten zusammen, die gemeinsam versorgt werden. Ihre Mitglieder sind die Ziele
+ihrer Kanten; ein Knoten gehört zur ersten Gruppe mit einer Kante zu ihm, Gruppen gehören zu keiner Gruppe. Ohne
+eigene Messung ist sie in Fluss und Bilanz durchlässig: Für den Rest des Zählers darüber zählen ihre Mitglieder
+einzeln, im Bild zeigt sie deren Summe. Mit eigener Messung verhält sie sich wie ein Zähler.
 
 ## Prüfung (`energy_normalize`)
 
@@ -66,16 +71,35 @@ ist senkrecht zur höchsten zentriert. `x`/`y` ist die linke obere Ecke.
 | Abstand zwischen Ebenen | 80 |
 | Abstand in einer Ebene | 24 |
 
-Manuelle `position` überschreibt `x`/`y`, begrenzt auf ≥ 0 (damit `width`/`height` alle Knoten umfassen);
-die Ebene bleibt (andere Knoten weichen nicht aus). Jeder
+Eine Gruppe ist im Layout ein Block: Der Rahmen (`width`/`height` am Knoten) umschließt seine Mitglieder mit 20
+Abstand und einer Kopfzeile von 40.
+
+Manuelle `position` überschreibt `x`/`y`; am Ende wird das ganze Bild so verschoben, dass es bei 0/0 beginnt.
+Die Ebene bleibt, andere Knoten weichen nicht aus. Jeder
 Knoten mit Messung (full, partial, estimated) und Kindern im Medium (auch an anderen Standorten) bekommt
 einen Platz `rest:<parent>` in der nächsten Ebene, auch wenn gerade kein Rest erscheint (das Bild springt
-dann nicht). Nach dem Sortieren steht er direkt hinter dem letzten Geschwister in dieser Ebene.
+dann nicht). Nach dem Sortieren steht er direkt hinter dem letzten Geschwister in dieser Ebene; gibt es Plätze
+von Hand, rückt er unter das unterste Geschwister, bis er frei steht.
 
 `groups` ist dieselbe Topologie als Liste: je Knoten mit Kindern eine Gruppe, der Rest zuletzt. Ein Knoten mit
 mehreren Eltern steht nur beim ersten, ein ungemessener Startknoten mit einem einzigen verteilenden Kind (Netz →
 Zähler) fällt weg, Knoten ohne Verbindungen stehen in der Gruppe `parent: null`. Karten unter 420 px (Handy)
 zeigen diese Gruppen als Kacheln statt des Bilds; Knoten ohne Messwert stehen darunter in einer Textzeile.
+
+## Whiteboard (`energy_board`, `energy_move`, `energy_connect`, `energy_group`)
+
+Regeln für die Zeichenfläche in der Einrichtung, nur im WASM. Sie nehmen auch Entwürfe mit Fehlern an und
+speichern nichts. `media` ist die Liste der Medien des Reiters.
+
+- `energy_board`: Plätze und Größen wie im Layout, aber ohne Rest-Plätze und ohne Verschieben. `lifted` sind gerade
+  gezogene Knoten; sie dehnen ihren Rahmen nicht.
+- `energy_move`: setzt Plätze und schreibt dabei alle übrigen fest, damit sich nichts neu ordnet. Eine Gruppe nimmt
+  ihre Mitglieder mit. Mit `drop` tritt ein Knoten, der in einem Rahmen liegt, dieser Gruppe bei (seine bisherige
+  Versorgung entfällt); wer hinausgezogen wird, hängt danach an der Versorgung der Gruppe. Liegt er dabei auf einem
+  Mitglied, kommt er unter das unterste.
+- `energy_connect`: neue Kante, `ApiError` `cycle`, `group_output` (von einer Gruppe geht nichts aus) oder
+  `unknown_node`. Eine Gruppe ohne bisherige Versorgung übernimmt samt Mitgliedern das Medium des Versorgers.
+- `energy_group`: neue Gruppe um die Knoten; haben alle dieselbe Versorgung, hängt danach nur noch die Gruppe daran.
 
 ## Bilanz (`energy_balance`)
 

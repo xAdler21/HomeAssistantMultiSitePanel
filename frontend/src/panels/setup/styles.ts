@@ -80,6 +80,12 @@ export const styles = css`
   .layout.with-phone.tight {
     grid-template-columns: 52px minmax(0, 1fr) 320px;
   }
+  .layout.roomy {
+    max-width: none;
+  }
+  .layout.roomy.tight {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
   .tight .nav-item {
     position: relative;
     justify-content: center;

@@ -1,31 +1,42 @@
-// Bereich „Energie“: Topologie-Editor (Format docs/energie.md). Knotenliste nach Medium, Formular je Knoten,
-// Eltern-Kanten, rechts die Vorschau des Flussbilds. Prüfung beim Tippen über den Rust-Kern (energy_diagnose).
+// Bereich „Energie“: Whiteboard je Reiter (Strom, Heizung, Wasser) mit Knoten, Verbindungen und Gruppen, daneben das
+// Formular des gewählten Knotens (Format docs/energie.md). Prüfung beim Tippen über den Rust-Kern (energy_diagnose).
 import { html, nothing } from "lit";
-import { live } from "lit/directives/live.js";
+import { MEDIUM_COLOR } from "../../../cards/energy-flow/geometry.ts";
 import type { EnergyConfig, EnergyNode, Issue, Medium } from "../../../shared/types.ts";
-import { createRow, issueBadge, messages, pickList, select, textInput, type Option, type PickItem } from "../form.ts";
+import { apiError } from "../../../shared/ws.ts";
+import { iconButton, messages, pickList, select, textInput, type Option, type PickItem } from "../form.ts";
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { suggestId } from "../logic.ts";
 import {
-  childrenOf, isHeatingIssue, KIND_ICONS, KINDS, MEASUREMENTS, MEDIA, MEDIUM_ICONS, newNode, nodeIssue, parentsOf, removeNode, renameNode, sensorMatches, setParents,
-  type SensorKey,
+  childrenOf, isHeatingIssue, KIND_ICONS, KINDS, MEASUREMENTS, MEDIA, newNode, nodeIssue, PARTS, parentsOf, removeNode, renameNode, sensorMatches, setParents, tabOf, TABS,
+  type SensorKey, type Tab,
 } from "./logic.ts";
-import { renderFlowPreview } from "./preview.ts";
-import { banners, edit, energyDraft, es, issues, received } from "./state.ts";
+import type { EnergyBoard } from "./board.ts";
+import "./board.ts";
+import type { BoardNode, BoardView } from "./board-canvas.tsx";
+import { banners, edit, energyDraft, es, issues, received, sealHistory } from "./state.ts";
 import { te } from "./texts.ts";
 import { adoptStyles, checkbox, commitInput, entitySelect, fieldAt, groupAt } from "./ui.ts";
 
 export const kindLabel = (p: SetupPanel, kind: string) => te(p.hass, `setup.energy.kind.${kind}`);
 export const mediumLabel = (p: SetupPanel, medium: string) => te(p.hass, `setup.energy.medium.${medium}`);
 
-/** Gewählter Knoten (Index), begrenzt auf die Liste; -1 ohne Knoten */
-export const currentNode = (p: SetupPanel, cfg: EnergyConfig) => Math.min(es(p).node, cfg.nodes.length - 1);
+/** Gewählter Knoten (Index); -1, wenn keiner oder mehrere gewählt sind */
+export const currentNode = (p: SetupPanel, cfg: EnergyConfig) => (es(p).picked.length === 1 ? cfg.nodes.findIndex((n) => n.id === es(p).picked[0]) : -1);
+
+const HOWTO = ["setup.energy.howto_connect", "setup.energy.howto_disconnect", "setup.energy.howto_edit", "setup.energy.howto_group", "setup.energy.howto_select"] as const;
+
+const pick = (p: SetupPanel, ids: string[]) => {
+  es(p).picked = ids;
+  p.confirm = null;
+  p.requestUpdate();
+};
 
 export function renderEnergy(p: SetupPanel) {
   adoptStyles(p);
   const s = es(p);
   const h = p.hass;
-  if (!s.hist) return html`<div class="card">${te(h, "common.loading")}</div>`;
+  if (!s.hist || !p.core) return html`<div class="card">${te(h, "common.loading")}</div>`;
   const cfg = s.hist.present;
   const own = issues(p).filter((i) => !isHeatingIssue(i));
   const unplaced = own.filter((i) => !nodeIssue(cfg, i));
@@ -33,82 +44,181 @@ export function renderEnergy(p: SetupPanel) {
   return html`
     ${banners(p)}
     ${unplaced.length ? html`<div class="card"><h2>${te(h, "setup.issues")}</h2>${messages(unplaced)}</div>` : nothing}
-    ${nodeList(p, cfg, own)}
-    ${i >= 0 ? nodeForm(p, cfg, i, own) : nothing}
+    <div class="tabs" role="tablist">
+      ${(Object.keys(TABS) as Tab[]).map((t) => {
+        const errors = own.filter((x) => x.level === "error").map((x) => nodeIssue(cfg, x)).filter((at) => at && tabOf(cfg.nodes[at.index].medium) === t).length;
+        return html`<button role="tab" aria-selected=${t === s.tab ? "true" : "false"} @click=${() => ((s.tab = t), pick(p, []))}>
+          <ha-icon .icon=${TABS[t].icon}></ha-icon>${te(h, `setup.energy.tab.${t}`)}${errors ? html`<span class="badge">${errors}</span>` : nothing}
+        </button>`;
+      })}
+    </div>
+    <div class="workspace ${p.room === "wide" || p.room === "tight" ? "beside" : ""}">
+      ${whiteboard(p, cfg, own)}
+      ${i >= 0 ? nodeForm(p, cfg, i, own) : html`<section class="card inspector"><h2>${te(h, "setup.energy.howto")}</h2><ul class="help">${HOWTO.map((k) => html`<li>${te(h, k)}</li>`)}</ul></section>`}
+    </div>
   `;
 }
 
-function nodeList(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
-  const h = p.hass;
+/** Alle Plätze des Reiters festschreiben, damit sich bei einer Änderung nichts neu ordnet */
+const freeze = (p: SetupPanel, cfg: EnergyConfig) => JSON.parse(p.core!.energy_move(JSON.stringify(cfg), JSON.stringify(TABS[es(p).tab].media), "{}", true)) as EnergyConfig;
+
+function whiteboard(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
   const s = es(p);
-  const i = currentNode(p, cfg);
-  const q = s.q.trim().toLowerCase();
+  const h = p.hass;
+  const core = p.core!;
+  const { media } = TABS[s.tab];
+  const json = JSON.stringify;
+  const places = JSON.parse(core.energy_board(json(cfg), json(media), json(s.lifted))) as Record<string, { x: number; y: number; width: number; height: number }>;
   const siteName = (id: string | null) => (id ? (p.draft.sites.find((x) => x.id === id)?.name ?? id) : "");
-  const rows = cfg.nodes
-    .map((node, k) => ({ node, k }))
-    .filter(({ node }) => (!s.medium || node.medium === s.medium) && (!q || `${node.name} ${node.id}`.toLowerCase().includes(q)));
-  const choose = (k: number) => {
-    s.node = k;
-    p.confirm = null;
-    p.requestUpdate();
+  const color = (n?: EnergyNode) => MEDIUM_COLOR[n?.medium ?? ""] ?? "var(--primary-color)";
+  const byId = new Map(cfg.nodes.map((n) => [n.id, n]));
+  const move = (to: Record<string, [number, number]>, done: boolean) => JSON.parse(core.energy_move(json(cfg), json(media), json(to), done)) as EnergyConfig;
+  /** Regel aus dem Kern anwenden */
+  const apply = (change: (cfg: EnergyConfig) => string) => {
+    try {
+      edit(p, JSON.parse(change(freeze(p, cfg))) as EnergyConfig);
+      return true;
+    } catch (err) {
+      const { code, message } = apiError(err);
+      p.toast(code === "cycle" ? te(h, "setup.energy.cycle") : message, true);
+      return false;
+    }
   };
-  const add = (name: string) => {
-    const medium = (s.medium || cfg.nodes[i]?.medium || "electricity") as Medium;
-    edit(p, { ...cfg, nodes: [...cfg.nodes, newNode(suggestId(name, cfg.nodes.map((n) => n.id)), name, medium)] });
-    s.node = cfg.nodes.length;
-    s.q = "";
-    p.confirm = null;
+
+  const nodes = cfg.nodes
+    .filter((n, k) => places[n.id] && cfg.nodes.findIndex((x) => x.id === n.id) === k)
+    .map((n): BoardNode => {
+      const found = own.filter((x) => cfg.nodes[nodeIssue(cfg, x)?.index ?? -1] === n);
+      const state = n.sensors.power ? h.states[n.sensors.power] : undefined;
+      const value = state && [state.state, state.attributes.unit_of_measurement].filter(Boolean).join(" ");
+      return {
+        ...places[n.id],
+        id: n.id,
+        group: n.kind === "group",
+        icon: KIND_ICONS[n.kind] ?? "mdi:help-circle-outline",
+        name: n.name || n.id,
+        caption: n.review ? te(h, "setup.energy.review_badge") : (value ?? (n.kind === "group" ? "" : siteName(n.site) || kindLabel(p, n.kind))),
+        color: color(n),
+        open: n.measurement === "none" || n.measurement === "planned",
+        level: found.find((x) => x.level === "error")?.level ?? (found.length ? "warning" : undefined),
+      };
+    });
+  const view: BoardView = {
+    session: `${s.tab}:${s.arranged}`,
+    nodes,
+    // Kanten einer Gruppe zeigt der Rahmen
+    edges: cfg.edges.filter((e) => places[e.from] && places[e.to] && byId.get(e.from)?.kind !== "group").map((e) => ({ from: e.from, to: e.to, color: color(byId.get(e.from)) })),
+    selected: s.picked,
+    removeLabel: te(h, "setup.energy.disconnect"),
+    onMove: (to, done) => {
+      s.lifted = done ? [] : Object.keys(to);
+      edit(p, move(to, done), "board-move");
+      if (done) sealHistory(p);
+    },
+    onSelect: (ids) => pick(p, ids),
+    onConnect: (from, to) => void apply((c) => core.energy_connect(json(c), from, to)),
+    onDelete: (ids, edges) => {
+      const gone = new Set(edges.map((e) => `${e.from}>${e.to}`));
+      let next = ids.reduce((c, id) => removeNode(c, c.nodes.findIndex((n) => n.id === id)), freeze(p, cfg));
+      next = { ...next, edges: next.edges.filter((e) => !gone.has(`${e.from}>${e.to}`)) };
+      edit(p, next);
+      if (ids.length) pick(p, []);
+    },
   };
-  const media: Option[] = [["", te(h, "setup.energy.all_media")], ...MEDIA.map((m): Option => [m, mediumLabel(p, m)])];
-  return html`<section class="card">
-    <h2>${te(h, "setup.energy.nodes")}</h2>
-    <p class="help">${te(h, "setup.energy.intro")}</p>
-    ${cfg.nodes.length
-      ? html`<div class="toolbar">
-          <input
-            type="search"
-            data-local-undo
-            .value=${live(s.q)}
-            placeholder=${te(h, "setup.energy.search")}
-            aria-label=${te(h, "setup.energy.search")}
-            @input=${(e: Event) => ((s.q = (e.target as HTMLInputElement).value), p.requestUpdate())}
-          />
-          ${select(media, s.medium, (v) => ((s.medium = v), p.requestUpdate()), te(h, "setup.energy.medium"))}
-        </div>`
-      : html`<p class="help">${te(h, "setup.energy.empty")}</p>`}
-    ${cfg.nodes.length && !rows.length ? html`<p class="help">${te(h, "setup.energy.no_match")}</p>` : nothing}
-    ${MEDIA.filter((m) => rows.some((r) => r.node.medium === m)).map(
-      (m) => html`<div class="group">
-        <h3><ha-icon .icon=${MEDIUM_ICONS[m]}></ha-icon>${mediumLabel(p, m)}</h3>
-        <div class="list">
-          ${rows
-            .filter((r) => r.node.medium === m)
-            .map(
-              ({ node, k }) => html`<div class="row ${k === i ? "selected" : ""}">
-                <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => choose(k)}>
-                  <ha-icon .icon=${KIND_ICONS[node.kind] ?? "mdi:help-circle-outline"}></ha-icon>
-                  <span class="grow">${node.name || node.id}<small>${[node.id, kindLabel(p, node.kind), siteName(node.site)].filter(Boolean).join(" · ")}</small></span>
-                  ${node.review ? html`<span class="pill">${te(h, "setup.energy.review_badge")}</span>` : nothing}
-                  ${issueBadge(p, own.filter((x) => nodeIssue(cfg, x)?.index === k))}
-                </button>
-              </div>`,
-            )}
-        </div>
-      </div>`,
-    )}
-    ${unknownMedia(p, rows)}
-    ${createRow(p, te(h, "setup.energy.new"), add)}
+
+  /** Knoten in die Mitte setzen (darunter, wenn dort schon etwas steht); mehrere kommen in eine Gruppe */
+  const add = (parts: Partial<EnergyNode>[], groupName?: string) => {
+    const at = (p.renderRoot.querySelector("multisite-energy-board") as EnergyBoard | null)?.center() ?? { x: 0, y: 0 };
+    const height = parts.length * 84 + (groupName ? 40 : 0);
+    const [x, top] = [Math.round(at.x / 20) * 20 - 80, Math.round(at.y / 20) * 20 - 40];
+    const taken = Object.values(places).filter((b) => b.x < x + 200 && b.x + b.width > x - 40).sort((a, b) => a.y - b.y);
+    const y = taken.reduce((v, b) => (b.y < v + height && b.y + b.height > v - 40 ? Math.ceil((b.y + b.height) / 20) * 20 + 60 : v), top);
+    const ids = cfg.nodes.map((n) => n.id);
+    const fresh = parts.map((part, k) => {
+      const id = suggestId(part.name ?? "", ids);
+      ids.push(id);
+      return { ...newNode(id, part.name ?? id, media[0]), ...part, position: { x, y: y + k * 84 } };
+    });
+    const added = fresh.map((n) => n.id);
+    const group = groupName ? suggestId(groupName, ids) : "";
+    const ok = apply((c) => {
+      const next = json({ ...c, nodes: [...c.nodes, ...fresh] });
+      return groupName ? core.energy_group(next, json(added), group, groupName, json(media[0])) : next;
+    });
+    if (ok) pick(p, [group || added[0]]);
+  };
+  const buildings = p.draft.sites.map((site) => ({
+    site,
+    parts: site.floors.map((floor): Partial<EnergyNode> => ({ kind: "building", site: site.id, floor, name: h.floors[floor]?.name ?? floor })),
+  }));
+  const addBuilding = (value: string) => {
+    if (value === "new") return add([{ kind: "building", name: te(h, "setup.energy.kind.building") }]);
+    const [k, floor] = value.split(":").map(Number);
+    const { site, parts } = buildings[k];
+    const name = site.name || site.id;
+    if (floor >= 0) return add([parts[floor]]);
+    if (floor === -2) return add(parts, name);
+    add([{ kind: "building", site: site.id, name }]);
+  };
+  const members = s.picked.filter((id) => byId.has(id) && byId.get(id)!.kind !== "group");
+  const makeGroup = () => {
+    const name = te(h, "setup.energy.kind.group");
+    const id = suggestId(name, cfg.nodes.map((n) => n.id));
+    const at = members.length ? undefined : (p.renderRoot.querySelector("multisite-energy-board") as EnergyBoard | null)?.center();
+    const ok = apply((c) => {
+      const next = JSON.parse(core.energy_group(json(c), json(members), id, name, json(media[0]))) as EnergyConfig;
+      return json(at ? { ...next, nodes: next.nodes.map((n) => (n.id === id ? { ...n, position: { x: Math.round(at.x / 20) * 20 - 100, y: Math.round(at.y / 20) * 20 - 60 } } : n)) } : next);
+    });
+    if (ok) pick(p, [id]);
+  };
+  const arrange = () => {
+    s.arranged++;
+    edit(p, { ...cfg, nodes: cfg.nodes.map((n) => ((media as readonly string[]).includes(n.medium) ? { ...n, position: null } : n)) });
+  };
+
+  return html`<section class="card board">
+    <div class="parts">
+      ${PARTS[s.tab].map(
+        ([key, kind, medium]) => html`<button class="part" @click=${() => add([{ kind, medium, name: te(h, `setup.energy.part.${key}`) }])}>
+          <ha-icon .icon=${KIND_ICONS[kind]}></ha-icon>${te(h, `setup.energy.part.${key}`)}
+        </button>`,
+      )}
+      <select
+        class="part"
+        aria-label=${te(h, "setup.energy.add_building")}
+        @change=${(e: Event) => {
+          const el = e.target as HTMLSelectElement;
+          const { value } = el;
+          el.value = "";
+          addBuilding(value);
+        }}
+      >
+        <option value="">${te(h, "setup.energy.add_building")}</option>
+        ${buildings.map(
+          ({ site, parts }, k) => html`<optgroup label=${site.name || site.id}>
+            ${parts.length > 1 ? html`<option value="${k}:-2">${te(h, "setup.energy.add_as_group", { n: parts.length })}</option>` : nothing}
+            <option value="${k}:-1">${site.name || site.id}</option>
+            ${parts.map((part, f) => html`<option value="${k}:${f}">${part.name}</option>`)}
+          </optgroup>`,
+        )}
+        <option value="new">${te(h, "setup.energy.other_building")}</option>
+      </select>
+      <span class="grow"></span>
+      <button class="part" @click=${makeGroup}><ha-icon icon="mdi:select-group"></ha-icon>${members.length ? te(h, "setup.energy.group_picked", { n: members.length }) : te(h, "setup.energy.group_new")}</button>
+      <button class="part" ?disabled=${!nodes.length} @click=${arrange}><ha-icon icon="mdi:auto-fix"></ha-icon>${te(h, "setup.energy.arrange")}</button>
+    </div>
+    <div class="canvas">
+      <multisite-energy-board .view=${view}></multisite-energy-board>
+      ${nodes.length ? nothing : html`<p class="empty">${te(h, "setup.energy.empty")}</p>`}
+    </div>
+    ${unknownMedia(p, cfg)}
   </section>`;
 }
 
 /** Knoten mit einem Medium, das der Editor nicht kennt (von Hand geändert): trotzdem auswählbar. */
-function unknownMedia(p: SetupPanel, rows: { node: EnergyNode; k: number }[]) {
-  const odd = rows.filter((r) => !MEDIA.includes(r.node.medium));
-  return odd.length
-    ? html`<div class="list">
-        ${odd.map(({ node, k }) => html`<div class="row"><button class="site-btn" @click=${() => ((es(p).node = k), p.requestUpdate())}>${node.id}</button></div>`)}
-      </div>`
-    : nothing;
+function unknownMedia(p: SetupPanel, cfg: EnergyConfig) {
+  const odd = cfg.nodes.filter((n) => !MEDIA.includes(n.medium));
+  return odd.length ? html`<div class="children">${odd.map((n) => html`<button class="btn" @click=${() => pick(p, [n.id])}>${n.name || n.id}</button>`)}</div>` : nothing;
 }
 
 function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
@@ -132,6 +242,7 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
       return p.requestUpdate(); // Feld zeigt wieder die alte ID
     }
     edit(p, next);
+    s.picked = [id];
     followSites(p, node.id, id);
   };
   const changeName = (name: string) => {
@@ -140,14 +251,14 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
     const renamed = auto ? renameNode(cfg, i, suggestId(name, otherIds)) : null;
     const base = renamed ?? cfg;
     edit(p, { ...base, nodes: base.nodes.map((n, j) => (j === i ? { ...n, name } : n)) }, key("name"));
+    s.picked = [base.nodes[i].id];
   };
 
   const users = cfg.heating_systems.filter((x) => x.node === node.id).map((x) => x.name || x.id);
   const asking = p.confirm === `energy-node:${i}`;
   const remove = () => {
-    edit(p, removeNode(cfg, i));
-    s.node = Math.max(0, i - 1);
-    p.confirm = null;
+    edit(p, removeNode(freeze(p, cfg), i));
+    pick(p, []);
   };
 
   const siteOptions: Option[] = [["", te(h, "setup.none")], ...p.draft.sites.map((x): Option => [x.id, x.name || x.id])];
@@ -177,16 +288,17 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
     .sort((a, b) => Number(b.medium === node.medium) - Number(a.medium === node.medium) || (a.name || a.id).localeCompare(b.name || b.id))
     .map((n) => ({ id: n.id, label: n.name || n.id, icon: KIND_ICONS[n.kind], note: `${n.id} · ${mediumLabel(p, n.medium)}` }));
   const jump = (id: string) => {
-    s.node = cfg.nodes.findIndex((n) => n.id === id);
-    p.confirm = null;
-    p.requestUpdate();
+    const target = cfg.nodes.find((n) => n.id === id);
+    if (target) s.tab = tabOf(target.medium);
+    pick(p, [id]);
   };
 
-  return html`<section class="card">
+  return html`<section class="card inspector">
     <div class="card-head">
       <ha-icon .icon=${KIND_ICONS[node.kind] ?? "mdi:help-circle-outline"}></ha-icon>
       <h2 class="grow">${node.name || node.id}</h2>
       ${asking ? nothing : html`<button class="btn danger" @click=${() => (p.confirm = `energy-node:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${te(h, "setup.delete")}</button>`}
+      ${iconButton("mdi:close", te(h, "setup.energy.close"), () => pick(p, []))}
     </div>
     ${asking
       ? html`<div class="confirm" role="alert">
@@ -229,7 +341,7 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
       at("parents"),
       te(h, "setup.energy.parents"),
       candidates.length || parents.length
-        ? pickList(p, candidates, parents, (next) => edit(p, setParents(cfg, node.id, next)), false)
+        ? pickList(p, candidates, parents, (next) => edit(p, setParents(freeze(p, cfg), node.id, next)), false)
         : html`<p class="help">${te(h, "setup.energy.no_candidates")}</p>`,
       te(h, "setup.energy.parents_help"),
     )}
@@ -256,12 +368,9 @@ function followSites(p: SetupPanel, old: string, next: string): void {
 
 export const energySection: SectionModule = {
   icon: "mdi:lightning-bolt",
+  roomy: true,
   render: renderEnergy,
-  preview: renderFlowPreview,
-  phone: (p) => {
-    const cfg = es(p).hist?.present;
-    return !cfg?.nodes.length || cfg.nodes[currentNode(p, cfg)].medium === "electricity" ? "strom" : "waerme";
-  },
+  phone: (p) => (es(p).tab === "electricity" ? "strom" : "waerme"),
   draft: energyDraft,
   received,
   errors: (p) => issues(p).filter((i) => i.level === "error" && !isHeatingIssue(i)).length,

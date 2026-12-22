@@ -39,6 +39,10 @@ export! {
     energy_flow => msp_energy::api::energy_flow [config: &str, values: &str, filter: &str];
     energy_layout => msp_energy::api::energy_layout [config: &str, filter: &str];
     energy_balance => msp_energy::api::energy_balance [config: &str, sums: &str, previous: &str, filter: &str];
+    energy_board => msp_energy::api::energy_board [config: &str, media: &str, lifted: &str];
+    energy_move => msp_energy::api::energy_move [config: &str, media: &str, positions: &str, drop: bool];
+    energy_connect => msp_energy::api::energy_connect [config: &str, from: &str, to: &str];
+    energy_group => msp_energy::api::energy_group [config: &str, ids: &str, id: &str, name: &str, medium: &str];
     ems_suggest => msp_energy::api::ems_suggest [entities: &str];
     heating_templates => msp_energy::api::heating_templates [];
     automaton_catalog => msp_automaton::api::automaton_catalog [];

@@ -6,7 +6,7 @@ import { apiError, saveEnergy } from "../../../shared/ws.ts";
 import type { SectionDraft, SetupPanel } from "../index.ts";
 import { history, record, redo, replace, same, undo, type History } from "../logic.ts";
 import type { Suggestion, Templates } from "../heating/logic.ts";
-import { emptyEnergy, readEnergyDraft, writeEnergyDraft, type StoredEnergyDraft } from "./logic.ts";
+import { emptyEnergy, readEnergyDraft, writeEnergyDraft, type StoredEnergyDraft, type Tab } from "./logic.ts";
 import { te } from "./texts.ts";
 
 export interface EnergyState {
@@ -19,10 +19,11 @@ export interface EnergyState {
   rejected?: Issue[];
   checked?: { config: EnergyConfig; issues: Issue[] };
   changed?: { config: EnergyConfig; saved: EnergyConfig; dirty: boolean };
-  /** Energie: gewählter Knoten (Index), Filter */
-  node: number;
-  medium: string;
-  q: string;
+  /** Whiteboard: Reiter, gewählte Knoten (IDs), gerade gezogene, Zahl der Neuanordnungen */
+  tab: Tab;
+  picked: string[];
+  lifted: string[];
+  arranged: number;
   /** Entitätsauswahl ohne Filter nach device_class/Einheit */
   all: boolean;
   /** Heizanlagen: gewählte Anlage (Index), Vorschläge */
@@ -30,16 +31,13 @@ export interface EnergyState {
   templates?: Templates;
   suggestions?: Suggestion[];
   loading: boolean;
-  /** eingebundene Flusskarte (falls vorhanden) und ihr Medium */
-  flow?: HTMLElement;
-  flowMedium?: string;
 }
 
 const states = new WeakMap<SetupPanel, EnergyState>();
 
 export function es(p: SetupPanel): EnergyState {
   let s = states.get(p);
-  if (!s) states.set(p, (s = { external: false, saving: false, node: 0, medium: "", q: "", all: false, system: 0, loading: false }));
+  if (!s) states.set(p, (s = { external: false, saving: false, tab: "electricity", picked: [], lifted: [], arranged: 0, all: false, system: 0, loading: false }));
   return s;
 }
 
@@ -91,6 +89,12 @@ function set(p: SetupPanel, hist: History<EnergyConfig>): void {
 export function edit(p: SetupPanel, next: EnergyConfig, key?: string): void {
   const s = es(p);
   if (s.hist) set(p, record(s.hist, next, key));
+}
+
+/** Nach dem Loslassen: Das nächste Ziehen wird ein eigener Schritt beim Rückgängigmachen. */
+export function sealHistory(p: SetupPanel): void {
+  const s = es(p);
+  if (s.hist) s.hist = { ...s.hist, key: undefined };
 }
 
 async function save(p: SetupPanel): Promise<void> {

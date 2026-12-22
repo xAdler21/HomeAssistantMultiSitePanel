@@ -66,47 +66,110 @@ export const extraStyles = css`
   .sub .card-head {
     margin-bottom: 4px;
   }
-  .flow {
-    width: 100%;
-    height: auto;
-    touch-action: manipulation;
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 14px;
+    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07);
   }
-  .flow .node rect {
-    fill: var(--ha-card-background, var(--card-background-color, #fff));
-    stroke: var(--divider-color, #ccc);
-    stroke-width: 1.5;
-  }
-  .flow .node {
+  .tabs button {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 44px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--secondary-text-color);
+    font: inherit;
+    font-weight: var(--ha-font-weight-medium, 500);
     cursor: pointer;
+    --mdc-icon-size: 20px;
   }
-  .flow .node.selected rect {
-    stroke: var(--primary-color);
-    stroke-width: 3;
+  .tabs button[aria-selected="true"] {
+    background: var(--card-background-color, #fff);
+    color: var(--primary-color);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
   }
-  .flow .node.open rect,
-  .flow .rest rect {
-    stroke-dasharray: 6 4;
+  .workspace {
+    display: grid;
+    gap: 16px;
+    align-items: start;
+    min-width: 0;
   }
-  .flow .rest rect {
-    fill: none;
-    stroke: var(--divider-color, #ccc);
+  .workspace.beside {
+    grid-template-columns: minmax(0, 1fr) 340px;
   }
-  .flow text {
-    fill: var(--primary-text-color);
-    font-size: 14px;
+  .beside .inspector {
+    max-height: calc(100vh - var(--header-height, 56px) - 110px);
+    overflow-y: auto;
   }
-  .flow text.sub {
-    fill: var(--secondary-text-color);
-    font-size: 12px;
+  ul.help {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding-inline-start: 18px;
   }
-  .flow path {
-    fill: none;
-    stroke: var(--secondary-text-color);
-    stroke-width: 2;
-    opacity: 0.6;
+  .board {
+    padding: 12px;
   }
-  .flow path.rest {
-    stroke-dasharray: 4 4;
+  .parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .part {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--divider-color);
+    border-radius: 20px;
+    background: none;
+    color: var(--primary-text-color);
+    font: inherit;
+    cursor: pointer;
+    --mdc-icon-size: 18px;
+  }
+  .part ha-icon {
+    color: var(--secondary-text-color);
+  }
+  .part:hover:not(:disabled) {
+    border-color: var(--primary-color);
+  }
+  .part:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  select.part {
+    max-width: 190px;
+  }
+  .canvas {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--divider-color);
+    border-radius: var(--ha-border-radius-lg, 12px);
+  }
+  multisite-energy-board {
+    height: clamp(360px, calc(100vh - var(--header-height, 56px) - 230px), 900px);
+  }
+  .canvas .empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 32px;
+    color: var(--secondary-text-color);
+    text-align: center;
+    pointer-events: none;
   }
   a.btn {
     text-decoration: none;

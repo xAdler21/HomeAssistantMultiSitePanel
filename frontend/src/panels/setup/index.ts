@@ -55,6 +55,7 @@ export interface SectionDraft {
  * - `render(p)`: Inhalt der Mitte (Lit-Template). `p` ist das Panel: `hass`, `narrow`, `core`, `toast()`,
  *   `requestUpdate()`, Standort-Entwurf `draft`/`edit()`. Eigene Daten hält das Modul selbst.
  * - `preview(p)` (optional): rechte Spalte; `nothing` = keine Vorschau.
+ * - `roomy` (optional): braucht die ganze Breite; die Handy-Vorschau klappt dann nur auf.
  * - `phone(p)` (optional): View, den die Handy-Vorschau zu diesem Bereich zeigt; ohne ihn keine Handy-Vorschau.
  * - `enter(p)` (optional): beim Öffnen des Bereichs, z. B. Daten laden.
  * - `draft` (optional): eigener Entwurf; ohne ihn gelten Kopfzeile und Strg+S für die Standorte.
@@ -63,6 +64,7 @@ export interface SectionDraft {
  */
 export interface SectionModule {
   icon: string;
+  roomy?: boolean;
   render(p: SetupPanel): unknown;
   preview?(p: SetupPanel): unknown;
   phone?(p: SetupPanel): string;
@@ -427,7 +429,7 @@ export class SetupPanel extends LitElement {
     const mod: SectionModule = SECTIONS[this.section];
     const preview = ready && mod.preview ? mod.preview(this) : nothing;
     const phone = phonePossible && ready && this.room !== "none" ? mod.phone?.(this) : undefined;
-    const beside = this.room === "wide" || this.room === "tight";
+    const beside = !mod.roomy && (this.room === "wide" || this.room === "tight");
     const showPhone = phone !== undefined && (beside || this.drawer);
     const banner = (text: string, actions: unknown) => html`<div class="banner ${this.narrow ? "narrow-banner" : ""}" role="status"><span class="grow">${text}</span>${actions}</div>`;
     return html`
@@ -461,7 +463,7 @@ export class SetupPanel extends LitElement {
               <button class="btn" @click=${() => (this.external = false)}>${tx(h, "setup.dismiss")}</button>`,
           )
         : nothing}
-      <div class="layout ${this.narrow ? "narrow" : ""} ${showPhone && beside ? `with-phone ${this.room}` : ""}">
+      <div class="layout ${this.narrow ? "narrow" : ""} ${showPhone && beside ? `with-phone ${this.room}` : ""} ${mod.roomy ? `roomy ${this.room}` : ""}">
         ${this.renderNav()}
         <main>
           ${ready

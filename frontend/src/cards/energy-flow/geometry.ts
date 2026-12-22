@@ -1,21 +1,20 @@
 // Zeichnen des Flussbilds: Kurven, Linienstärke, Tempo der Punkte, Farben (Tests in geometry.test.ts).
 // Die Lage der Knoten rechnet der Kern (energy_layout), hier nur die Darstellung.
 
-/** Knotengröße wie msp_energy::layout (NODE_W, NODE_H). */
-export const NODE_W = 160;
-export const NODE_H = 64;
-
-export interface Point {
+/** Platz eines Knotens; Gruppen (Rahmen) sind größer. */
+export interface Place {
   x: number;
   y: number;
+  width: number;
+  height: number;
 }
 
 /** Kurve vom rechten Rand des Quellknotens zum linken Rand des Ziels (x/y = linke obere Ecke). */
-export function edgePath(from: Point, to: Point): string {
-  const x1 = from.x + NODE_W;
-  const y1 = from.y + NODE_H / 2;
+export function edgePath(from: Place, to: Place): string {
+  const x1 = from.x + from.width;
+  const y1 = from.y + from.height / 2;
   const x2 = to.x;
-  const y2 = to.y + NODE_H / 2;
+  const y2 = to.y + to.height / 2;
   // Hand-Positionen können das Ziel links vom Quellknoten setzen: dann weiter ausholen statt einer Schleife nach innen
   const c = Math.max(40, Math.abs(x2 - x1) / 2);
   return `M${x1} ${y1}C${x1 + c} ${y1} ${x2 - c} ${y2} ${x2} ${y2}`;

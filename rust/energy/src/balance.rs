@@ -78,11 +78,7 @@ pub fn balance(
         .map(|v| {
             let node = sub.nodes[v];
             let now = get(sums, node);
-            // Kinder mit mehreren Eltern: Aufteilung unbekannt, zählen als nicht gemessen
-            let kids: Vec<Option<f64>> = sub.children[v]
-                .iter()
-                .map(|&c| if sub.single_parent(c) { net[c] } else { None })
-                .collect();
+            let kids = sub.kids(v, &net);
             let complete = kids.iter().all(Option::is_some);
             let untracked = match net[v] {
                 Some(p) if complete && !kids.is_empty() => {
@@ -159,6 +155,22 @@ mod tests {
             }
         }
         cfg
+    }
+
+    #[test]
+    fn group_is_transparent() {
+        let node = |id: &str, kind: &str, measurement: &str| json!({"id": id, "medium": "electricity", "kind": kind, "measurement": measurement});
+        let cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [node("z", "meter", "full"), node("g", "group", "none"),
+                      node("halle", "building", "full"), node("haus", "building", "full")],
+            "edges": [{"from": "z", "to": "g"}, {"from": "g", "to": "halle"}, {"from": "g", "to": "haus"}]
+        }))
+        .unwrap();
+        let now = sums(json!({"z": {"in": 100.0}, "halle": {"in": 30.0}, "haus": {"in": 50.0}}));
+        let b = balance(&cfg, &now, &BTreeMap::new(), &electricity());
+        assert!(b.nodes["z"].complete);
+        assert_eq!(b.nodes["z"].untracked, Some(20.0));
+        assert_eq!(b.total.input, Some(100.0));
     }
 
     #[test]

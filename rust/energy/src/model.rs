@@ -18,6 +18,23 @@ pub struct EnergyConfig {
     pub extra: Map<String, Value>,
 }
 
+impl EnergyConfig {
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// Gruppe, in deren Rahmen der Knoten steht (bei mehreren die erste); Gruppen stehen in keinem Rahmen.
+    pub fn home(&self, id: &str) -> Option<&str> {
+        let group = |id: &str| self.node(id).is_some_and(|n| n.kind == Kind::Group);
+        if group(id) {
+            return None;
+        }
+        (self.edges.iter())
+            .find(|e| e.to == id && group(&e.from))
+            .map(|e| e.from.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Medium {
@@ -44,6 +61,8 @@ pub enum Kind {
     HeatingCircuit,
     Dhw,
     FuelStore,
+    /// Rahmen um mehrere Knoten: Kanten von der Gruppe zeigen auf ihre Mitglieder, eine Kante zur Gruppe versorgt alle
+    Group,
 }
 
 impl Kind {

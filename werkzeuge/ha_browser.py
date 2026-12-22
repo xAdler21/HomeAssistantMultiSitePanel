@@ -363,6 +363,8 @@ def run(page: Page, shots: Path) -> list[str]:
         sections.select_option(section)
         page.wait_for_timeout(1500)
         look(f"einrichtung-{section}")
+        if section == "energy" and not page.locator("multisite-energy-board .react-flow__node").count():
+            problems.append("Energie: Whiteboard zeigt keine Knoten")
 
     panel = page.locator("multisite-setup-panel")
     if problem := panel.evaluate(ASSIGN):

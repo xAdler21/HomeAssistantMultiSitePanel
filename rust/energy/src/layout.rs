@@ -3,19 +3,21 @@
 //! Ebene = längster Pfad von den Wurzeln. Reihenfolge in der Ebene: Baryzentrum-Durchläufe (abwechselnd
 //! nach Eltern und nach Kindern), behalten wird die Reihenfolge mit den wenigsten Kreuzungen. Jede Ebene
 //! ist senkrecht zur höchsten Ebene zentriert. `x`/`y` sind die linke obere Ecke eines Knotens.
-//! Manuelle `position` überschreibt `x`/`y` (die Ebene bleibt), begrenzt auf ≥ 0. Rest-Knoten („nicht erfasst“) heißen
+//! Manuelle `position` überschreibt `x`/`y` (die Ebene bleibt). Rest-Knoten („nicht erfasst“) heißen
 //! `rest:<parent>` und stehen als letztes Kind des Elternknotens in der nächsten Ebene; sie bekommen
 //! einen Platz bei jedem Knoten mit Messung (full/partial/estimated) und Kindern im Medium (wie im Fluss
-//! auch an anderen Standorten), damit das Bild nicht springt, wenn der Rest live erscheint.
+//! auch an anderen Standorten), damit das Bild nicht springt, wenn der Rest live erscheint. Eine Gruppe
+//! (`kind: group`) ist ein Rahmen um ihre Mitglieder.
 //!
 //! `groups` ist dieselbe Topologie als flache Liste fürs Handy: je Verteiler eine Gruppe mit seinen Kindern.
 
 use std::collections::BTreeMap;
+use std::iter::once;
 
 use serde::Serialize;
 
-use crate::graph::{Filter, Sub, kahn};
-use crate::model::EnergyConfig;
+use crate::graph::{Filter, Sub, kahn, reach};
+use crate::model::{EnergyConfig, Kind};
 
 /// Knotenbreite
 pub const NODE_W: f64 = 160.0;
@@ -25,6 +27,10 @@ pub const NODE_H: f64 = 64.0;
 pub const GAP_X: f64 = 80.0;
 /// Abstand zwischen Knoten einer Ebene (senkrecht)
 pub const GAP_Y: f64 = 24.0;
+/// Abstand vom Rahmen einer Gruppe zu ihren Mitgliedern und zwischen ihnen
+pub const PAD: f64 = 20.0;
+/// Platz für den Namen der Gruppe über dem obersten Mitglied
+pub const HEAD: f64 = 40.0;
 /// Anzahl der Baryzentrum-Durchläufe (je einmal nach unten und nach oben)
 pub const SWEEPS: usize = 4;
 
@@ -43,14 +49,58 @@ pub struct Group {
     pub nodes: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Placed {
     pub x: f64,
     pub y: f64,
+    pub width: f64,
+    pub height: f64,
     pub layer: u32,
 }
 
+impl Placed {
+    pub(crate) fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+
+    pub(crate) fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x <= self.x + self.width && y >= self.y && y <= self.bottom()
+    }
+
+    pub(crate) fn overlaps(&self, o: &Placed) -> bool {
+        self.x < o.x + o.width
+            && o.x < self.x + self.width
+            && self.y < o.bottom()
+            && o.y < self.bottom()
+    }
+}
+
+/// Bild für Karten: Platz für Reste, linke obere Ecke bei 0/0.
 pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
+    let (mut nodes, groups) = place(cfg, filter, &[]);
+    let least = |f: fn(&Placed) -> f64| nodes.values().map(f).reduce(f64::min).unwrap_or(0.0);
+    let (left, top) = (least(|p| p.x), least(|p| p.y));
+    for p in nodes.values_mut() {
+        p.x -= left;
+        p.y -= top;
+    }
+    let width = nodes.values().map(|p| p.x + p.width).fold(0.0, f64::max);
+    let height = nodes.values().map(|p| p.y + p.height).fold(0.0, f64::max);
+    Layout {
+        nodes,
+        width,
+        height,
+        groups,
+    }
+}
+
+/// Plätze in den Koordinaten der Konfiguration. Eine Gruppe rahmt ihre Mitglieder ein und steht in ihrer Ebene wie
+/// ein einziger Knoten; `lifted` (gerade gezogen) dehnen den Rahmen nicht mit.
+pub(crate) fn place(
+    cfg: &EnergyConfig,
+    filter: &Filter,
+    lifted: &[String],
+) -> (BTreeMap<String, Placed>, Vec<Group>) {
     let sub = Sub::new(cfg, filter);
     // Kinder wie im Fluss über das ganze Medium: auch wer nur andere Standorte versorgt, hat einen Rest
     let all = Sub::new(cfg, &filter.medium_only());
@@ -71,24 +121,44 @@ pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
             ids.push(format!("rest:{}", node.id));
         }
     }
+    let real = sub.nodes.len();
+    let is_group = |v: usize| v < real && sub.nodes[v].kind == Kind::Group;
+    let home: Vec<Option<usize>> = (ids.iter())
+        .map(|id| cfg.home(id).and_then(|g| ids.iter().position(|x| x == g)))
+        .collect();
+    let inside = &home;
+    let members = move |g: usize| (0..real).filter(move |&v| inside[v] == Some(g));
 
+    // Mitglieder vertritt ihre Gruppe; eine Kante, die dabei einen Kreis ergäbe, zählt fürs Ordnen nicht
+    let mut up = vec![Vec::new(); ids.len()];
+    let mut down = vec![Vec::new(); ids.len()];
+    for (v, kids) in children.iter().enumerate() {
+        for &c in kids {
+            let (a, b) = (home[v].unwrap_or(v), home[c].unwrap_or(c));
+            if a != b && !down[a].contains(&b) && !reach(&down, once(b), |_| true)[a] {
+                down[a].push(b);
+                up[b].push(a);
+            }
+        }
+    }
     let mut layer = vec![0usize; ids.len()];
-    for v in kahn(&parents, &children) {
-        for &c in &children[v] {
+    for v in kahn(&up, &down) {
+        for &c in &down[v] {
             layer[c] = layer[c].max(layer[v] + 1);
         }
     }
     let mut rows = vec![Vec::new(); layer.iter().max().map_or(0, |m| m + 1)];
     for (v, &l) in layer.iter().enumerate() {
-        rows[l].push(v);
+        if home[v].is_none() {
+            rows[l].push(v);
+        }
     }
-    order(&mut rows, &parents, &children, &layer);
+    order(&mut rows, &up, &down, &layer);
     // Rest-Plätze direkt hinter das letzte Geschwister (die Baryzentren verschieben sie sonst)
-    let real = sub.nodes.len();
     for row in &mut rows {
         let rests: Vec<usize> = row.iter().copied().filter(|&v| v >= real).collect();
         for r in rests {
-            let kids = &children[parents[r][0]];
+            let kids = &down[up[r][0]];
             let Some(from) = row.iter().position(|&v| v == r) else {
                 continue;
             };
@@ -102,55 +172,114 @@ pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
     let skip: Vec<bool> = (0..ids.len())
         .map(|v| v < real && !sub.nodes[v].measurement.is_measured())
         .collect();
-    let groups = groups(&ids, &rows, &parents, &skip);
+    let reading: Vec<usize> = (rows.iter().flatten())
+        .flat_map(|&v| once(v).chain(members(v)))
+        .collect();
+    let groups = groups(&ids, &reading, &parents, &home, &skip);
 
-    let tallest = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let mut nodes = BTreeMap::new();
+    let size = |v: usize| {
+        let n = members(v).count().max(1) as f64;
+        match is_group(v) {
+            true => (
+                NODE_W + 2.0 * PAD,
+                HEAD + n * NODE_H + (n - 1.0) * PAD + PAD,
+            ),
+            false => (NODE_W, NODE_H),
+        }
+    };
+    let tall = |row: &[usize]| {
+        row.iter().map(|&v| size(v).1).sum::<f64>() + GAP_Y * row.len().saturating_sub(1) as f64
+    };
+    let tallest = rows.iter().map(|r| tall(r)).fold(0.0, f64::max);
+    let hand = |v: usize| sub.nodes.get(v).and_then(|n| n.position.as_ref());
+    let mut boxes = vec![Placed::default(); ids.len()];
     for (l, row) in rows.iter().enumerate() {
-        let offset = (tallest - row.len()) as f64 / 2.0;
-        for (i, &v) in row.iter().enumerate() {
-            let (x, y) = match sub.nodes.get(v).and_then(|n| n.position.as_ref()) {
-                // links/oben begrenzt, damit `width`/`height` alle Knoten umfassen
-                Some(p) => (p.x.max(0.0), p.y.max(0.0)),
-                None => (
-                    l as f64 * (NODE_W + GAP_X),
-                    (i as f64 + offset) * (NODE_H + GAP_Y),
-                ),
-            };
-            nodes.insert(
-                ids[v].clone(),
+        let x = l as f64 * (NODE_W + GAP_X);
+        let mut y = (tallest - tall(row)) / 2.0;
+        for &v in row {
+            let (width, height) = size(v);
+            let at = |x: f64, y: f64, v: usize, width: f64, height: f64| {
+                let (x, y) = hand(v).map_or((x, y), |p| (p.x, p.y));
                 Placed {
                     x,
                     y,
+                    width,
+                    height,
                     layer: l as u32,
-                },
-            );
+                }
+            };
+            for (i, m) in members(v).enumerate() {
+                let y = y + HEAD + i as f64 * (NODE_H + PAD);
+                boxes[m] = at(x, y, m, NODE_W, NODE_H);
+            }
+            boxes[v] = at(if is_group(v) { x - PAD } else { x }, y, v, width, height);
+            let inside: Vec<&Placed> = members(v)
+                .filter(|&m| !lifted.contains(&ids[m]))
+                .map(|m| &boxes[m])
+                .collect();
+            if let Some(frame) = frame(&inside, l as u32) {
+                boxes[v] = frame;
+            } else if is_group(v) {
+                boxes[v].height = HEAD + NODE_H + PAD;
+            }
+            y += height + GAP_Y;
         }
     }
-    let width = nodes.values().map(|p| p.x + NODE_W).fold(0.0, f64::max);
-    let height = nodes.values().map(|p| p.y + NODE_H).fold(0.0, f64::max);
-    Layout {
-        nodes,
-        width,
-        height,
-        groups,
+    // Von Hand Verschobenes: Reste rücken unter das unterste Geschwister, ohne etwas zu verdecken
+    if (0..real).any(|v| hand(v).is_some()) {
+        for r in real..ids.len() {
+            let from = up[r][0];
+            let below = (down[from].iter())
+                .filter(|&&v| v < real)
+                .max_by(|&&a, &&b| boxes[a].bottom().total_cmp(&boxes[b].bottom()));
+            let (x, y) = match below {
+                Some(&v) if is_group(v) => (boxes[v].x + PAD, boxes[v].bottom() + GAP_Y),
+                Some(&v) => (boxes[v].x, boxes[v].bottom() + GAP_Y),
+                None => (boxes[from].x + boxes[from].width + GAP_X, boxes[from].y),
+            };
+            (boxes[r].x, boxes[r].y) = (x, y);
+            for _ in 0..ids.len() {
+                let hit = (0..r).find(|&v| boxes[v].overlaps(&boxes[r]));
+                let Some(v) = hit else { break };
+                boxes[r].y = boxes[v].bottom() + GAP_Y;
+            }
+        }
     }
+    (ids.into_iter().zip(boxes).collect(), groups)
+}
+
+/// Rahmen um die Mitglieder einer Gruppe, oben mit Platz für den Namen.
+fn frame(inside: &[&Placed], layer: u32) -> Option<Placed> {
+    let edge =
+        |f: fn(&Placed) -> f64, pick: fn(f64, f64) -> f64| inside.iter().map(|p| f(p)).reduce(pick);
+    let (x, y) = (
+        edge(|p| p.x, f64::min)? - PAD,
+        edge(|p| p.y, f64::min)? - HEAD,
+    );
+    Some(Placed {
+        x,
+        y,
+        width: edge(|p| p.x + p.width, f64::max)? + PAD - x,
+        height: edge(Placed::bottom, f64::max)? + PAD - y,
+        layer,
+    })
 }
 
 /// Gruppen von oben nach unten. Ein Knoten mit mehreren Eltern steht nur beim ersten. Ein ungemessener Startknoten
 /// mit einem einzigen Kind, das selbst verteilt (Netz → Zähler), sagt nichts und fällt weg (`skip`).
 fn groups(
     ids: &[String],
-    rows: &[Vec<usize>],
+    order: &[usize],
     parents: &[Vec<usize>],
+    home: &[Option<usize>],
     skip: &[bool],
 ) -> Vec<Group> {
-    let order: Vec<usize> = rows.concat();
     let mut kids = vec![Vec::new(); ids.len()];
     let mut roots = Vec::new();
-    for &v in &order {
-        match order.iter().find(|&p| parents[v].contains(p)) {
-            Some(&p) => kids[p].push(v),
+    for &v in order {
+        let first = || order.iter().copied().find(|p| parents[v].contains(p));
+        match home[v].or_else(first) {
+            Some(p) => kids[p].push(v),
             None => roots.push(v),
         }
     }
@@ -421,21 +550,62 @@ mod tests {
     }
 
     #[test]
-    fn manual_position_wins_but_stays_non_negative() {
+    fn manual_positions_are_shifted_and_rests_stay_free() {
         let mut c = beispiel();
-        c.nodes[3].position = Some(serde_json::from_value(json!({"x": 1000, "y": -5})).unwrap());
-        c.nodes[1].position = Some(serde_json::from_value(json!({"x": -300, "y": 4000})).unwrap());
-        let l = layout(&c, &medium("electricity"));
-        let p = &l.nodes["werkstatt"];
-        assert_eq!((p.x, p.y, p.layer), (1000.0, 0.0, 2));
-        let p = &l.nodes["zaehler_birkenweg"];
-        assert_eq!((p.x, p.y, p.layer), (0.0, 4000.0, 1));
-        assert_eq!(l.width, 1000.0 + NODE_W);
-        assert_eq!(l.height, 4000.0 + NODE_H);
-        for p in l.nodes.values() {
-            assert!(
-                p.x >= 0.0 && p.y >= 0.0 && p.x + NODE_W <= l.width && p.y + NODE_H <= l.height
-            );
+        let at = |x: f64, y: f64| Some(serde_json::from_value(json!({"x": x, "y": y})).unwrap());
+        for (i, (x, y)) in [
+            (0.0, 0.0),
+            (-300.0, 40.0),
+            (0.0, 200.0),
+            (0.0, 300.0),
+            (0.0, 400.0),
+            (0.0, 488.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c.nodes[i].position = at(x, y);
         }
+        let l = layout(&c, &medium("electricity"));
+        let p = &l.nodes["zaehler_birkenweg"];
+        assert_eq!((p.x, p.y), (0.0, 40.0));
+        assert_eq!((l.nodes["netz"].x, l.nodes["netz"].y), (300.0, 0.0));
+        // Rest des Zählers: unter die PV (400), dort liegt aber schon die Wallbox (488)
+        let rest = &l.nodes["rest:zaehler_birkenweg"];
+        assert_eq!((rest.x, rest.y), (300.0, 488.0 + NODE_H + GAP_Y));
+        let boxes: Vec<&Placed> = l.nodes.values().collect();
+        for (i, p) in boxes.iter().enumerate() {
+            assert!(boxes[i + 1..].iter().all(|q| !p.overlaps(q)), "{p:?}");
+            assert!(p.x + p.width <= l.width && p.bottom() <= l.height);
+        }
+    }
+
+    #[test]
+    fn group_frames_its_members() {
+        let c = cfg(json!({
+            "nodes": [{"id": "z", "medium": "gas", "kind": "meter", "measurement": "full"},
+                      {"id": "x", "medium": "gas", "kind": "building"},
+                      {"id": "halle", "medium": "gas", "kind": "building"},
+                      {"id": "haus", "medium": "gas", "kind": "building"},
+                      {"id": "g", "medium": "gas", "kind": "group"}],
+            "edges": [{"from": "z", "to": "g"}, {"from": "g", "to": "halle"}, {"from": "g", "to": "haus"},
+                      {"from": "z", "to": "x"}, {"from": "haus", "to": "x"}]
+        }));
+        let l = layout(&c, &medium("gas"));
+        let g = &l.nodes["g"];
+        assert_eq!(
+            (g.width, g.height),
+            (NODE_W + 2.0 * PAD, HEAD + 2.0 * NODE_H + 2.0 * PAD)
+        );
+        for m in ["halle", "haus"] {
+            let p = &l.nodes[m];
+            assert!(g.contains(p.x, p.y) && g.contains(p.x + p.width, p.bottom()));
+            assert_eq!(p.layer, g.layer);
+        }
+        assert!(!g.overlaps(&l.nodes["x"]) && !g.overlaps(&l.nodes["rest:z"]));
+        let list: Vec<(Option<&str>, usize)> = (l.groups.iter())
+            .map(|g| (g.parent.as_deref(), g.nodes.len()))
+            .collect();
+        assert!(list.contains(&(Some("g"), 2)), "{list:?}");
     }
 }

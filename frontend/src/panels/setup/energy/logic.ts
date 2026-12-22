@@ -4,7 +4,7 @@ import type { EnergyConfig, EnergyNode, HassEntityState, Issue, Medium } from ".
 import { same } from "../logic.ts";
 
 export const MEDIA: readonly Medium[] = ["electricity", "heat", "gas", "oil", "wood", "water"];
-export const KINDS = ["grid", "pv", "battery", "meter", "distribution", "building", "consumer", "generator", "boiler", "heating_circuit", "dhw", "fuel_store"] as const;
+export const KINDS = ["grid", "pv", "battery", "meter", "distribution", "building", "consumer", "generator", "boiler", "heating_circuit", "dhw", "fuel_store", "group"] as const;
 export const MEASUREMENTS = ["full", "partial", "estimated", "none", "planned"] as const;
 export const SENSOR_KEYS = ["power", "energy_in", "energy_out", "soc"] as const;
 export type SensorKey = (typeof SENSOR_KEYS)[number];
@@ -31,6 +31,32 @@ export const KIND_ICONS: Record<string, string> = {
   heating_circuit: "mdi:heating-coil",
   dhw: "mdi:water-thermometer",
   fuel_store: "mdi:storage-tank",
+  group: "mdi:select-group",
+};
+
+/** Reiter des Whiteboards; Heizung zeigt die Wärme samt Brennstoffen */
+export const TABS = {
+  electricity: { icon: "mdi:lightning-bolt", media: ["electricity"] },
+  heating: { icon: "mdi:fire", media: ["heat", "gas", "oil", "wood"] },
+  water: { icon: "mdi:water", media: ["water"] },
+} as const satisfies Record<string, { icon: string; media: readonly Medium[] }>;
+export type Tab = keyof typeof TABS;
+export const tabOf = (medium: Medium): Tab => (Object.keys(TABS) as Tab[]).find((t) => (TABS[t].media as readonly Medium[]).includes(medium)) ?? "electricity";
+
+/** Bausteine je Reiter: Textschlüssel → Art und Medium */
+export const PARTS: Record<Tab, readonly (readonly [key: "grid" | "meter" | "pv" | "battery" | "distribution" | "consumer" | "gas_meter" | "oil_tank" | "wood_store" | "boiler" | "heating_circuit" | "dhw" | "water_mains" | "well", kind: string, medium: Medium])[]> = {
+  electricity: [
+    ["grid", "grid", "electricity"], ["meter", "meter", "electricity"], ["pv", "pv", "electricity"],
+    ["battery", "battery", "electricity"], ["distribution", "distribution", "electricity"], ["consumer", "consumer", "electricity"],
+  ],
+  heating: [
+    ["gas_meter", "meter", "gas"], ["oil_tank", "fuel_store", "oil"], ["wood_store", "fuel_store", "wood"], ["boiler", "boiler", "heat"],
+    ["heating_circuit", "heating_circuit", "heat"], ["dhw", "dhw", "heat"], ["distribution", "distribution", "heat"],
+  ],
+  water: [
+    ["water_mains", "grid", "water"], ["well", "generator", "water"], ["meter", "meter", "water"],
+    ["distribution", "distribution", "water"], ["consumer", "consumer", "water"],
+  ],
 };
 
 export const emptyEnergy = (): EnergyConfig => ({ nodes: [], edges: [], heating_systems: [] });
@@ -71,11 +97,15 @@ export function renameNode(cfg: EnergyConfig, index: number, next: string): Ener
   };
 }
 
-/** Entfernt den Knoten und seine Kanten (nur bei eindeutiger ID). Heizanlagen bleiben; die Prüfung meldet den fehlenden Kessel. */
+/** Entfernt den Knoten und seine Kanten (nur bei eindeutiger ID). Was eine Gruppe versorgt, versorgt danach ihre Mitglieder. Heizanlagen bleiben; die Prüfung meldet den fehlenden Kessel. */
 export function removeNode(cfg: EnergyConfig, index: number): EnergyConfig {
   const id = cfg.nodes[index]?.id;
   if (id === undefined) return cfg;
   const drop = unique(cfg, index, id);
+  if (drop && cfg.nodes[index].kind === "group") {
+    const parents = parentsOf(cfg, id);
+    cfg = childrenOf(cfg, id).reduce((c, child) => setParents(c, child, [...parentsOf(c, child), ...parents]), cfg);
+  }
   return { ...cfg, nodes: cfg.nodes.filter((_, k) => k !== index), edges: drop ? cfg.edges.filter((e) => e.from !== id && e.to !== id) : cfg.edges };
 }
 

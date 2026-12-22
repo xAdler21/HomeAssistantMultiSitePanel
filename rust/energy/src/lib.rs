@@ -1,11 +1,12 @@
 //! Multi-Site Panel: Energie-Topologie (reine Logik, ohne Home Assistant).
 //!
 //! Modell und Prüfung (`model`, `normalize`), Live-Fluss (`flow`), Layout des Flussbilds (`layout`),
-//! Bilanz (`balance`), Heizanlagen-Vorlagen und EMS-ESP-Vorschläge (`heating`). Die JSON-Schnittstelle
+//! Whiteboard der Einrichtung (`board`), Bilanz (`balance`), Heizanlagen-Vorlagen und EMS-ESP-Vorschläge (`heating`). Die JSON-Schnittstelle
 //! für die Hüllen steht in `api` (docs/architektur.md 2.2), die Festlegungen in docs/energie.md.
 
 pub mod api;
 pub mod balance;
+pub mod board;
 pub mod flow;
 pub mod graph;
 pub mod heating;

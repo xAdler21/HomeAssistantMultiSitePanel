@@ -196,12 +196,14 @@ power("zaehler_leistung", "Zähler Leistung", 2350, "W");
 power("pv_leistung", "PV Leistung", 4.2, "kW", "halle");
 power("werkstatt_leistung", "Werkstatt Leistung", 1180, "W", "werkstatt");
 power("halle_leistung", "Halle Leistung", 0.65, "kW", "halle");
+power("feld_wohnhaus_leistung", "Feld Wohnhaus Leistung", 310, "W", "fe_wohnzimmer");
 power("wohnhaus_4a_leistung", "Wohnhaus 4a Leistung", 520, "W", "eg");
 meter("zaehler_bezug", "Zähler Bezug", 18234.6);
 meter("zaehler_einspeisung", "Zähler Einspeisung", 9120.3);
 meter("pv_ertrag", "PV Ertrag", 21450.8);
 meter("werkstatt_energie", "Werkstatt Energie", 6120.4);
 meter("halle_energie", "Halle Energie", 2210.9);
+meter("feld_wohnhaus_energie", "Feld Wohnhaus Energie", 1874.2);
 meter("wohnhaus_4a_energie", "Wohnhaus 4a Energie", 4875.2);
 meter("boiler_waerme", "Boiler Wärme", 30412.5);
 sensor("pv_tagesertrag", "PV heute", 12.4, "kWh", "energy", { device_id: "dev_wechselrichter" });
@@ -273,6 +275,13 @@ export const energy: EnergyConfig = {
       sensors: { power: "sensor.halle_leistung", energy_in: "sensor.halle_energie" } }),
     node({ id: "haus_4a", medium: "electricity", kind: "building", name: "Wohnhaus 4a", site: "lindenstrasse_4a", measurement: "full",
       sensors: { power: "sensor.wohnhaus_4a_leistung", energy_in: "sensor.wohnhaus_4a_energie" } }),
+    // Gruppe: eine Leitung versorgt beide Gebäude
+    node({ id: "feld", medium: "electricity", kind: "group", name: "Am Feld 1", site: "am_feld_1" }),
+    node({ id: "feld_wohnhaus", medium: "electricity", kind: "building", name: "Feld Wohnhaus", site: "am_feld_1", floor: "feld_wohnhaus", measurement: "full",
+      sensors: { power: "sensor.feld_wohnhaus_leistung", energy_in: "sensor.feld_wohnhaus_energie" } }),
+    node({ id: "feld_halle", medium: "electricity", kind: "building", name: "Feld Halle", site: "am_feld_1", floor: "feld_halle" }),
+    node({ id: "brunnen", medium: "water", kind: "generator", name: "Brunnen" }),
+    node({ id: "wasser_4", medium: "water", kind: "building", name: "Lindenstraße 4", site: "lindenstrasse_4" }),
     node({ id: "gas", medium: "gas", kind: "meter", name: "Gaszähler 4a", site: "lindenstrasse_4a" }),
     node({ id: "kessel", medium: "heat", kind: "boiler", name: "Therme 4a", site: "lindenstrasse_4a", floor: "keller", measurement: "partial",
       sensors: { energy_out: "sensor.boiler_waerme" } }),
@@ -285,6 +294,10 @@ export const energy: EnergyConfig = {
     { from: "zaehler", to: "werkstatt" },
     { from: "zaehler", to: "halle" },
     { from: "zaehler", to: "haus_4a" },
+    { from: "zaehler", to: "feld" },
+    { from: "feld", to: "feld_wohnhaus" },
+    { from: "feld", to: "feld_halle" },
+    { from: "brunnen", to: "wasser_4" },
     { from: "gas", to: "kessel" },
     { from: "kessel", to: "hk1" },
     { from: "kessel", to: "warmwasser" },

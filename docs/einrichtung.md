@@ -76,9 +76,17 @@ Optionen und Karten beschreibt [dashboard.md](dashboard.md).
 
 ## 5. Energie
 
-**Multi-Site → Energie** beschreibt, wer wen versorgt: Netz → Zähler → Gebäude → Verbraucher, auch über Standorte
-hinweg. Fang beim Netz oder beim Zähler an und wähle bei jedem weiteren Knoten unter **Wird versorgt von**, woran er
-hängt.
+**Multi-Site → Energie** ist ein Whiteboard, auf dem du zeichnest, wer wen versorgt. Oben wählst du **Strom**,
+**Heizung** oder **Wasser**.
+
+1. Bausteine antippen: Netz, Zähler, PV … Unter **+ Gebäude** stehen deine Standorte und ihre Etagen.
+2. Verbinden: vom rechten Punkt eines Knotens zum nächsten ziehen, vom Netz zu den Verbrauchern. Zum Trennen die
+   Linie antippen und dann das ×.
+3. Knoten antippen und daneben Name, Messung und Sensoren eintragen.
+
+**Gruppen:** Werden mehrere Gebäude gemeinsam versorgt, wähle unter **+ Gebäude** beim Standort „Alle … als Gruppe“.
+Sie bekommen einen Rahmen, und eine einzige Verbindung zum Rahmen genügt. Knoten lassen sich auch später in den
+Rahmen hinein- und wieder hinausziehen. **Anordnen** räumt die Zeichenfläche auf.
 
 - **Messung** ehrlich angeben: „Ohne Messung“ und „Geplant“ sind erlaubt und erscheinen gestrichelt.
 - **Leistung** (W, kW) speist das Flussbild, **Energie** (Zählerstand mit Langzeitstatistik) die Bilanz.

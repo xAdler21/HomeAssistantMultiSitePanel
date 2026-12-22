@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 
 use crate::balance::InOut;
 use crate::graph::Filter;
-use crate::model::EnergyConfig;
+use crate::layout::Placed;
+use crate::model::{EnergyConfig, Medium};
 use crate::normalize::normalize;
 
 /// `EnergyConfig` → `EnergyConfig` (normalisiert) oder Fehler mit allen Issues (auch Warnungen).
@@ -29,7 +30,7 @@ pub fn energy_flow(config: &str, values: &str, filter: &str) -> ApiResult<String
     Ok(to_json(&crate::flow::flow(&config, &values, &filter)))
 }
 
-/// `EnergyConfig`, Filter → `{"nodes": {id: {"x", "y", "layer"}}, "width", "height"}`
+/// `EnergyConfig`, Filter → `Layout`
 pub fn energy_layout(config: &str, filter: &str) -> ApiResult<String> {
     let (config, filter) = filtered(config, filter)?;
     Ok(to_json(&crate::layout::layout(&config, &filter)))
@@ -45,6 +46,48 @@ pub fn energy_balance(config: &str, sums: &str, previous: &str, filter: &str) ->
     )))
 }
 
+/// Whiteboard: `EnergyConfig`, `[Medium]`, gezogene IDs → `{node_id: Placed}`. Fehler in der Konfiguration (z. B. ein
+/// Zyklus) verhindern das Bild nicht, sonst ließen sie sich dort nicht beheben.
+pub fn energy_board(config: &str, media: &str, lifted: &str) -> ApiResult<String> {
+    let lifted: Vec<String> = parse("lifted", lifted)?;
+    let places: BTreeMap<String, Placed> = crate::board::board(
+        &draft(config)?,
+        &parse::<Vec<Medium>>("media", media)?,
+        &lifted,
+    );
+    Ok(to_json(&places))
+}
+
+/// `positions`: `{node_id: [x, y]}` → `EnergyConfig`
+pub fn energy_move(config: &str, media: &str, positions: &str, drop: bool) -> ApiResult<String> {
+    let media: Vec<Medium> = parse("media", media)?;
+    let positions = parse("positions", positions)?;
+    Ok(to_json(&crate::board::move_nodes(
+        draft(config)?,
+        &media,
+        &positions,
+        drop,
+    )))
+}
+
+pub fn energy_connect(config: &str, from: &str, to: &str) -> ApiResult<String> {
+    Ok(to_json(&crate::board::connect(draft(config)?, from, to)?))
+}
+
+/// `ids`: Mitglieder; `medium` gilt nur für eine leere Gruppe
+pub fn energy_group(
+    config: &str,
+    ids: &str,
+    id: &str,
+    name: &str,
+    medium: &str,
+) -> ApiResult<String> {
+    let ids: Vec<String> = parse("ids", ids)?;
+    let medium = parse("medium", medium)?;
+    let config = crate::board::group(draft(config)?, &ids, id, name, medium)?;
+    Ok(to_json(&config))
+}
+
 /// Vorlagen `ems_esp` und `generic`
 pub fn heating_templates() -> ApiResult<String> {
     Ok(to_json(&crate::heating::templates()))
@@ -54,6 +97,11 @@ pub fn heating_templates() -> ApiResult<String> {
 pub fn ems_suggest(entities: &str) -> ApiResult<String> {
     let entities: Vec<crate::heating::EntityInfo> = parse("entities", entities)?;
     Ok(to_json(&crate::heating::ems_suggest(&entities)))
+}
+
+/// Entwurf aus dem Editor, auch mit Fehlern
+fn draft(config: &str) -> ApiResult<EnergyConfig> {
+    parse("EnergyConfig", config)
 }
 
 fn valid(config: &str) -> ApiResult<EnergyConfig> {
@@ -144,7 +192,7 @@ mod tests {
         let l = value(energy_layout(&example(), r#"{"medium": "heat"}"#));
         assert_eq!(
             l["nodes"]["kessel_4a"],
-            json!({"x": 0.0, "y": 88.0, "layer": 0})
+            json!({"x": 0.0, "y": 88.0, "width": 160.0, "height": 64.0, "layer": 0})
         );
         assert!(l["nodes"]["rest:kessel_4a"].is_object());
 
@@ -207,7 +255,7 @@ mod tests {
         }
         assert_eq!(
             layout["nodes"]["hk1_4a"],
-            json!({"x": 0.0, "y": 0.0, "layer": 0})
+            json!({"x": 0.0, "y": 0.0, "width": 160.0, "height": 64.0, "layer": 0})
         );
         // Zyklus: Fehler der Konfiguration, wie ohne `root`
         let mut broken = crate::beispiel();

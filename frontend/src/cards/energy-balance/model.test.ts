@@ -47,6 +47,11 @@ test("bars: ohne Gebäude alle Knoten mit Verbrauch; negativer Rest bleibt weg",
   assert.deepEqual(bars([]), []);
 });
 
+test("bars: Gruppe mit eigenem Zähler zählt wie ein Gebäude, ohne Wert fehlt sie", () => {
+  const values = { nodes: { hof: value({ in: 8 }), feld: value({}) }, total: { in: 8, out: null } };
+  assert.deepEqual(bars(balanceRows([node("hof", "group"), node("feld", "group")], values)).map((b) => b.id), ["hof"]);
+});
+
 test("incomplete: Knoten ohne Werte aller Abnehmer", () => {
   assert.deepEqual(incomplete(balanceRows(nodes, balance)), ["Netz"]);
 });

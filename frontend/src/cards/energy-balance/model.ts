@@ -33,7 +33,7 @@ export function balanceRows(nodes: EnergyNode[], balance: BalanceResult["balance
 /** Zeilen der Tabelle: nur Knoten mit einem Wert. */
 export const tableRows = (rows: Row[]): Row[] => rows.filter((r) => r.in !== null || r.out !== null || r.untracked !== null);
 
-const CONSUMERS = new Set(["building", "consumer", "heating_circuit", "dhw"]);
+const CONSUMERS = new Set(["building", "consumer", "heating_circuit", "dhw", "group"]);
 const PRODUCERS = new Set(["pv", "generator", "boiler"]);
 
 export interface Bar {

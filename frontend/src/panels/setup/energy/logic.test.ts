@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { EnergyConfig, Issue } from "../../../shared/types.ts";
 import {
-  childrenOf, emptyEnergy, energyDraftKey, newNode, nodeIssue, parentsOf, readEnergyDraft, removeNode, renameNode, sensorMatches, setParents, writeEnergyDraft,
+  childrenOf, emptyEnergy, energyDraftKey, KINDS, MEDIA, newNode, nodeIssue, PARTS, parentsOf, readEnergyDraft, removeNode, renameNode, sensorMatches, setParents,
+  tabOf, TABS, writeEnergyDraft,
 } from "./logic.ts";
 
 const cfg = (): EnergyConfig => ({
@@ -42,6 +43,20 @@ test("Löschen entfernt die Kanten des Knotens, Heizanlagen bleiben", () => {
   assert.deepEqual(next.edges, []);
   assert.equal(next.heating_systems.length, 1);
   assert.equal(removeNode(emptyEnergy(), 0).nodes.length, 0);
+});
+
+test("Reiter: jedes Medium hat genau einen, Bausteine passen dazu", () => {
+  assert.deepEqual(Object.values(TABS).flatMap((t) => t.media as readonly string[]).sort(), [...MEDIA].sort());
+  for (const [tab, parts] of Object.entries(PARTS))
+    for (const [key, kind, medium] of parts) assert.ok((KINDS as readonly string[]).includes(kind) && tabOf(medium) === tab, key);
+});
+
+test("Gruppe löschen: ihre Versorgung geht auf die Mitglieder über", () => {
+  const c = cfg();
+  c.nodes.push({ ...newNode("g", "Hof", "electricity"), kind: "group" });
+  c.edges = [{ from: "netz", to: "g" }, { from: "g", to: "zaehler" }, { from: "g", to: "kessel" }];
+  const next = removeNode(c, 3);
+  assert.deepEqual(next.edges, [{ from: "netz", to: "zaehler" }, { from: "netz", to: "kessel" }]);
 });
 
 test("Eltern setzen", () => {
