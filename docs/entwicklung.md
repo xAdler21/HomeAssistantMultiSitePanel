@@ -83,3 +83,15 @@ URL-Parameter (kombinierbar): `?reset` Demodaten wiederherstellen · `?user=gast
 `werkzeuge/deploy.ps1` baut dieselbe ZIP wie das Release (Frontend, Rust-Kern für HA OS) nach
 `C:\Users\User\.cache\multisite\paket\multisite_panel.zip`. Inhalt nach
 `/homeassistant/custom_components/multisite_panel/` hochladen (Web-Add-on), dann HA neu starten.
+
+## Probe im echten Home Assistant
+
+`.github/workflows/release.yml` baut das Paket und startet es vor dem Anhängen ans Release im offiziellen
+HA-Container (2026.11 auf x86_64, die neueste Version auf ARM). Schlägt etwas fehl, kommt keine ZIP ans Release.
+
+- `werkzeuge/ha_probe.py`: Start mit einer erfundenen 0.4-Konfiguration, Übernahme, Neustart, Protokoll ohne Fehler.
+- `werkzeuge/ha_browser.py`: Chrome in iPhone-Größe, alle Ansichten und Bereiche, ein Schaltplan schaltet ein Licht,
+  Raum zuordnen, Neuladen und HA-Neustart mit offenem Dashboard. Bildschirmfotos liegen am Lauf als `bilder`.
+
+Ohne Release starten: eine der drei Dateien ändern und pushen, oder (sobald der Ablauf auf `main` liegt)
+**Actions → Release → Run workflow**.
