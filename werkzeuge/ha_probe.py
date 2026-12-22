@@ -1,4 +1,4 @@
-"""Startet das fertige Paket im echten HA-Container und prüft Start und Übernahme aus 0.4 (läuft in GitHub Actions).
+"""Startet das fertige Paket im echten HA-Container, prüft Start und Übernahme aus 0.4 (in GitHub Actions).
 
 Aufruf: python werkzeuge/ha_probe.py <entpacktes Paket> <HA-Image>
 """
@@ -57,7 +57,10 @@ def main(package: str, image: str) -> None:
     config = Path(tempfile.mkdtemp())
     (config / ".storage").mkdir()
     shutil.copytree(package, config / "custom_components" / "multisite_panel")
-    (config / "configuration.yaml").write_text("frontend:\nconfig:\n", encoding="utf-8")
+    (config / "configuration.yaml").write_text(
+        "frontend:\nconfig:\nlogger:\n  default: info\n  logs:\n    custom_components.multisite_panel: debug\n",
+        encoding="utf-8",
+    )
     store(config, "core.config_entries", 5, {"entries": [ENTRY]})
     old = json.loads((ROOT / "rust/sites/tests/fixtures/v04_beispiel.json").read_text(encoding="utf-8"))
     store(config, "multisite_panel.config", 1, {"config": old})
@@ -80,6 +83,7 @@ def main(package: str, image: str) -> None:
         assert names == [s["name"] for s in old["standorte"]], names
         print("OK: übernommen", names)
     finally:
+        print(docker("exec", "ha", "ls", "-la", "/config", "/config/.storage"))
         log = docker("logs", "ha")
         print(log)
     bad = [line for line in log.splitlines() if "ERROR" in line and "multisite" in line.lower()]
