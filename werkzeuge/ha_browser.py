@@ -49,8 +49,12 @@ async ([v04, dashboard]) => {
   }
   const entities = await ws({ type: "config/entity_registry/list" });
   const usable = entities.filter((e) => e.platform === "demo" && !e.disabled_by);
-  for (const [i, e] of usable.entries())
-    await ws({ type: "config/entity_registry/update", entity_id: e.entity_id, area_id: areas[i % areas.length] });
+  for (const [i, e] of usable.entries()) {
+    const area_id = areas[i % areas.length];
+    // Entitäten ohne eigenen Namen bekommen ihren Bereich über das Gerät
+    if (e.device_id) await ws({ type: "config/device_registry/update", device_id: e.device_id, area_id });
+    else await ws({ type: "config/entity_registry/update", entity_id: e.entity_id, area_id });
+  }
   const imported = await ws({ type: "multisite_panel/import", text: v04, source: "v04" });
 
   const canvas = Object.assign(document.createElement("canvas"), { width: 1200, height: 800 });
