@@ -194,9 +194,10 @@ def run(page: Page, shots: Path) -> list[str]:
     def console(message: Any) -> None:
         if message.type == "error":
             print("Konsole:", page.url, message.text[:400], message.location.get("url"))
-            # unknown_command: HA antwortet nach dem Neustart schon, die Integration lädt noch; die Seite erholt sich
+            # HA antwortet nach dem Neustart schon, die Integration lädt noch; die Seite erholt sich (unten geprüft)
+            starting = "unknown_command" in message.text or "not_loaded" in message.text
             ours = "multisite" in message.text + str(message.location.get("url"))
-            if ours and "unknown_command" not in message.text:
+            if ours and not starting:
                 problems.append(f"Konsole auf {page.url}: {message.text[:400]}")
 
     page.on("console", console)
