@@ -4,6 +4,7 @@
 use msp_common::{ApiError, ApiResult, has_errors, parse, to_json};
 
 use crate::model::SitesConfig;
+use crate::plans::PlansConfig;
 
 /// Normalisierte `SitesConfig`; bei Hinweisen der Stufe `error` ein Fehler `invalid` mit allen Hinweisen.
 pub fn sites_normalize(config: &str) -> ApiResult<String> {
@@ -30,6 +31,22 @@ pub fn sites_diagnose(config: &str, registry: &str) -> ApiResult<String> {
         &config,
         &parse("Registry", registry)?,
     )))
+}
+
+/// Normalisierte `PlansConfig`; bei Hinweisen der Stufe `error` ein Fehler `invalid` mit allen Hinweisen.
+pub fn plans_normalize(config: &str) -> ApiResult<String> {
+    let (config, issues) = crate::plans::normalize(parse("PlansConfig", config)?, None);
+    if has_errors(&issues) {
+        return Err(ApiError::invalid(issues));
+    }
+    Ok(to_json(&config))
+}
+
+/// `[Issue]` der Lagepläne (Fehler und Warnungen, auch zu Standort und Etage)
+pub fn plans_diagnose(config: &str, sites: &str) -> ApiResult<String> {
+    let sites: SitesConfig = parse("SitesConfig", sites)?;
+    let config: PlansConfig = parse("PlansConfig", config)?;
+    Ok(to_json(&crate::plans::normalize(config, Some(&sites)).1))
 }
 
 /// `{"sites": SitesConfig, "energy": EnergyConfig, "plans": [..], "issues": [Issue]}`
@@ -73,6 +90,36 @@ mod tests {
         assert_eq!(err["issues"][0]["path"], json!("sites[0].id"));
 
         assert_eq!(sites_normalize("{kaputt").unwrap_err().code, "bad_json");
+    }
+
+    #[test]
+    fn plans_format() {
+        let out = value(
+            &plans_normalize(
+                r#"{"plans": [{"name": "Hof", "image": "plan-0123456789abcdef.png"}]}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            out,
+            json!({"plans": [{"id": "hof", "name": "Hof", "site": null, "floor": null,
+                              "image": "plan-0123456789abcdef.png", "width": null, "height": null, "markers": []}]})
+        );
+        let err =
+            plans_normalize(r#"{"plans": [{"name": "Hof", "image": "../x.png"}]}"#).unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.issues[0].path.as_str()),
+            ("invalid", "plans[0].image")
+        );
+        let issues =
+            value(&plans_diagnose(r#"{"plans": [{"name": "Hof", "site": "weg"}]}"#, "{}").unwrap());
+        assert_eq!(issues[0]["code"], json!("unknown_site"));
+        assert_eq!(
+            plans_normalize(r#"{"plans": [{"width": -1}]}"#)
+                .unwrap_err()
+                .code,
+            "bad_json"
+        );
     }
 
     #[test]
@@ -133,6 +180,8 @@ mod tests {
         ];
         for config in configs {
             let _ = sites_normalize(config);
+            let _ = plans_normalize(config);
+            let _ = plans_diagnose(config, config);
             for registry in registries {
                 let _ = sites_resolve(config, registry);
                 let _ = sites_diagnose(config, registry);
@@ -150,7 +199,8 @@ mod tests {
             json!([null, 1, "a", {}, [[]]]),
         ] {
             let old = json!({
-                "wetter": v, "aussentemperatur": v, "favoriten_label": v, "plaene": v,
+                "wetter": v, "aussentemperatur": v, "favoriten_label": v, "plaene": [v, {"id": v, "name": v, "standort": v,
+                    "bild": v, "breite": v, "hoehe": v, "entwurf": v, "punkte": [v, {"entity": v, "x": v, "y": v, "name": v, "icon": v, "entwurf": v}]}],
                 "standorte": [v, {"id": v, "name": v, "icon": v, "etagen": v, "bereiche": v, "bereiche_titel": v, "entwurf": v},
                               {"etagen": [v, {"id": v, "name": v}], "bereiche": [v]}],
                 "benutzer": [v, {"id": v, "name": v, "standorte": v, "entwurf": v}, {"name": "x", "standorte": [v]}],

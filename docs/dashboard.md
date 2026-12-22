@@ -12,7 +12,8 @@ und gibt das Ergebnis unverändert an HA zurück. Geprüft gegen das HA-Frontend
 { "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": false},
   "options": {"navbar": false, "energy": true},
   "energy": EnergyConfig | null,   // Plan 7.1; gelesen werden nur nodes[].medium, nodes[].sensors, heating_systems[].id
-  "language": "de" | "en" }        // Überschriften; "en…" → Englisch, alles andere → Deutsch (Standard)
+  "language": "de" | "en",         // Überschriften; "en…" → Englisch, alles andere → Deutsch (Standard)
+  "plans": [Plan] }                // Lagepläne (docs/architektur.md 2.1), normalisiert
 ```
 
 `config` muss normalisiert sein (`sites_normalize`, so liegt sie im Store): Die Strategie prüft IDs nicht
@@ -30,6 +31,7 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
 | `orte` | alle `multisite-site-card` |
 | `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich (`extra_areas`: ohne die Bereiche der eigenen Etagen) einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
 | `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |
+| Lagepläne | Sektion „Lageplan“ (`multisite-plan-card` je Plan) am Ende des Standort-Views, bei `floor` einer Etage des Standorts (Modus `floors`) am Ende von deren Subview; ohne Entwürfe und ohne Pläne ohne Standort |
 | `strom` | nur wenn `energy` Knoten mit `medium: electricity` hat: Flusskarte, Bilanzkarte, Verläufe |
 | `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe |
 
@@ -88,7 +90,7 @@ Sektion, ein leerer Standort-View bleibt bestehen.
 | Reparaturen | `{"type": "repairs", "hide_empty": true, "tap_action"}` | ab 2026.11 |
 | Verlauf Leistung | `{"type": "statistics-graph", "entities", "stat_types": ["mean"], "chart_type": "line", "period": "5minute", "days_to_show": 1}` | Sensoren `sensors.power` der Knoten |
 | Verlauf Energie | `{"type": "statistics-graph", "entities", "stat_types": ["change"], "chart_type": "bar", "period": "day", "days_to_show": 30}` | Sensoren `energy_in`/`energy_out` |
-| eigene Karten | `custom:multisite-site-card {site, view}`, `custom:multisite-floor-card {site, floor, view}`, `custom:multisite-energy-flow-card {medium}`, `custom:multisite-energy-balance-card {medium}`, `custom:multisite-heating-card {system}` | siehe unten |
+| eigene Karten | `custom:multisite-site-card {site, view}`, `custom:multisite-floor-card {site, floor, view}`, `custom:multisite-energy-flow-card {medium}`, `custom:multisite-energy-balance-card {medium}`, `custom:multisite-heating-card {system}`, `custom:multisite-plan-card {plan}` | siehe unten |
 
 **Verlinkung:** Die Strategie kennt den Pfad des Dashboards nicht. Die eigenen Karten bekommen darum den
 View-Pfad als Feld `view` (z. B. `firma`, `firma-eg`) und navigieren innerhalb des aktuellen Dashboards: Ziel

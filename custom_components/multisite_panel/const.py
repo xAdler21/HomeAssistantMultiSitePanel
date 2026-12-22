@@ -27,3 +27,11 @@ AUTOMATON_PANEL_ICON = "mdi:gate-and"
 SITE_LABEL_PREFIX = "standort_"
 
 SIGNAL_CONFIG_UPDATED = f"{DOMAIN}_config_updated"
+
+# Lagepläne: Bilder (roh hochgeladen, Name aus sha256) in <config>/multisite_panel
+IMAGE_DIR = DOMAIN
+IMAGE_URL = "/api/multisite_panel/image"
+IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+IMAGE_MAX_BYTES = 40 * 1024 * 1024
+# Ungenutzte Bilder bleiben so lange liegen (frisch hochgeladen, aber noch nicht gespeichert)
+IMAGE_KEEP_SECONDS = 24 * 3600

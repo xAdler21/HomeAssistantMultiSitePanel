@@ -51,11 +51,30 @@ async def async_load_config(
             sites = imported["sites"]
     energy = await stores.energy.async_load()
     plans = await stores.plans.async_load()
+    normalized: dict[str, Any] = call(core.sites_normalize, sites or {})
     return (
-        call(core.sites_normalize, sites or {}),
+        normalized,
         call(core.energy_normalize, energy or {}),
-        (plans or {}).get("plans", []),
+        normalize_plans(core, (plans or {}).get("plans", []), normalized),
     )
+
+
+# Schlüssel der Lagepläne aus 0.4 (frühere 1.0-Stände übernahmen `plaene` unverändert)
+_V04_PLAN_KEYS = {"bild", "punkte", "standort", "breite", "hoehe"}
+
+
+def normalize_plans(core: ModuleType, plans: Any, sites: Any) -> list[Any]:
+    """Lagepläne prüfen (Rust); Einträge im 0.4-Format vorher übersetzen. CoreError bei Fehlern."""
+    if isinstance(plans, list) and any(isinstance(p, dict) and _V04_PLAN_KEYS & p.keys() for p in plans):
+        # Die heutigen Standorte als 0.4-Standorte: `standort` behält damit seine ID
+        standorte = sites.get("sites") if isinstance(sites, dict) else None
+        result = call(core.migrate_v04, {"plaene": plans, "standorte": standorte}, {})
+        _LOGGER.info(
+            "Lagepläne aus dem Format von 0.4 übersetzt: %s", [i["message"] for i in result["issues"]]
+        )
+        plans = result["plans"]
+    normalized: list[Any] = call(core.plans_normalize, {"plans": plans})["plans"]
+    return normalized
 
 
 async def _async_import_v04(hass: HomeAssistant, core: ModuleType) -> dict[str, Any] | None:

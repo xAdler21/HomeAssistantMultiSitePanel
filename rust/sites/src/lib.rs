@@ -5,5 +5,6 @@ pub mod diagnose;
 pub mod migrate;
 pub mod model;
 pub mod normalize;
+pub mod plans;
 pub mod registry;
 pub mod resolve;

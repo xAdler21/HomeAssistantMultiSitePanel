@@ -124,14 +124,14 @@ pub fn is_id(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-fn trim(s: &mut String) {
+pub(crate) fn trim(s: &mut String) {
     if s.trim().len() != s.len() {
         *s = s.trim().to_string();
     }
 }
 
 /// Getrimmt; leer wird zu `None`.
-fn trim_opt(s: &mut Option<String>) {
+pub(crate) fn trim_opt(s: &mut Option<String>) {
     *s = s
         .take()
         .map(|v| v.trim().to_string())

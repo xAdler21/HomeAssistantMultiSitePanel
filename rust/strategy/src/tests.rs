@@ -233,7 +233,7 @@ fn odd_input_never_panics() {
         json!([null, {}]),
     ] {
         for key in [
-            "config", "registry", "user", "options", "energy", "language",
+            "config", "registry", "user", "options", "energy", "language", "plans",
         ] {
             let mut input = base.clone();
             input[key] = v.clone();
@@ -354,6 +354,57 @@ fn site_view_floors_mode() {
             ],
             vec!["heading:Garten", "heading:Garten", "tile:cover.garage"],
         ]
+    );
+}
+
+#[test]
+fn plan_cards() {
+    let mut inp = input();
+    inp["plans"] = json!([
+        {"id": "hof", "name": "Hof", "site": "firma"},
+        {"id": "halle", "name": "Halle", "site": "firma", "floor": "halle"},
+        {"id": "keller", "name": "Keller", "site": "linden", "floor": "keller"},
+        {"id": "garten", "name": "Garten", "site": "gartenhaus", "floor": "eg"},
+        {"id": "alt", "name": "Alt", "site": "firma", "draft": true},
+        {"id": "ohne", "name": "Ohne Standort"},
+        {"id": "weg", "name": "Weg", "site": "weg"}
+    ]);
+    let out = generate(&inp);
+    let last = |path: &str| cards(view(&out, path)).pop().unwrap();
+    let plan_section = vec!["heading:Lageplan", "custom:multisite-plan-card"];
+    // Standort-View: Sektion am Ende; mit Etage in deren Subview; Etage fremd oder Modus direct → Standort-View
+    assert_eq!(last("firma"), plan_section);
+    assert_eq!(
+        view(&out, "firma")["sections"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["cards"][1],
+        json!({"type": "custom:multisite-plan-card", "plan": "hof"})
+    );
+    assert_eq!(last("firma-halle"), plan_section);
+    assert_eq!(
+        view(&out, "firma-halle")["sections"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["cards"][1]["plan"],
+        "halle"
+    );
+    assert_ne!(last("firma-werkstatt"), plan_section);
+    assert_eq!(last("linden"), plan_section);
+    assert_eq!(last("gartenhaus"), plan_section);
+    // Entwürfe, Pläne ohne oder mit unbekanntem Standort erscheinen nicht
+    let text = out.to_string();
+    for id in ["alt", "ohne", "weg"] {
+        assert!(!text.contains(&format!("\"plan\":\"{id}\"")), "{id}");
+    }
+    assert_eq!(text.matches("multisite-plan-card").count(), 4);
+    // ohne Pläne keine Sektion
+    assert!(
+        !generate(&input())
+            .to_string()
+            .contains("multisite-plan-card")
     );
 }
 

@@ -22,6 +22,7 @@ from .const import DOMAIN
 from .core import load_core
 from .data import MultisiteConfigEntry, MultisiteData
 from .frontend import async_register_frontend, async_register_static
+from .plans import async_register_image_views
 from .services import async_register_services
 from .sites import async_sync_site_labels
 from .store import Stores, async_load_config
@@ -34,8 +35,9 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.SWITCH]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Einmal pro Start: Dateien ausliefern und Websocket-Befehle anmelden."""
+    """Einmal pro Start: Dateien ausliefern, Bild-Schnittstelle und Websocket-Befehle anmelden."""
     await async_register_static(hass)
+    async_register_image_views(hass)
     async_register_websocket(hass)
     async_register_services(hass)
     return True

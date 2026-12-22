@@ -31,6 +31,8 @@ export! {
     sites_resolve => msp_sites::api::sites_resolve [config: &str, registry: &str];
     sites_diagnose => msp_sites::api::sites_diagnose [config: &str, registry: &str];
     migrate_v04 => msp_sites::api::migrate_v04 [old: &str, registry: &str];
+    plans_normalize => msp_sites::api::plans_normalize [config: &str];
+    plans_diagnose => msp_sites::api::plans_diagnose [config: &str, sites: &str];
     energy_normalize => msp_energy::api::energy_normalize [config: &str];
     energy_diagnose => msp_energy::api::energy_diagnose [config: &str];
     energy_flow => msp_energy::api::energy_flow [config: &str, values: &str, filter: &str];

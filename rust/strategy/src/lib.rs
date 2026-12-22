@@ -10,6 +10,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use msp_sites::model::{Site, SiteMode, SitesConfig};
+use msp_sites::plans::Plan;
 use msp_sites::registry::{EntityEntry, Registry};
 use msp_sites::resolve::{Resolved, resolve};
 use serde::Deserialize;
@@ -32,6 +33,9 @@ pub struct StrategyInput {
     /// Sprache der Überschriften: `en…` → Englisch, sonst Deutsch
     #[serde(default)]
     pub language: Option<String>,
+    /// Lagepläne (`plans` aus `config/subscribe`); je Plan eine Karte im View seines Standorts bzw. seiner Etage
+    #[serde(default)]
+    pub plans: Vec<Plan>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -101,6 +105,7 @@ struct Texts {
     floors: &'static str,
     power: &'static str,
     energy: &'static str,
+    plan: &'static str,
 }
 
 const DE: Texts = Texts {
@@ -116,6 +121,7 @@ const DE: Texts = Texts {
     floors: "Gebäude und Etagen",
     power: "Leistung",
     energy: "Energie",
+    plan: "Lageplan",
 };
 
 const EN: Texts = Texts {
@@ -131,6 +137,7 @@ const EN: Texts = Texts {
     floors: "Buildings and floors",
     power: "Power",
     energy: "Energy",
+    plan: "Floor plan",
 };
 
 const ELECTRICITY: &str = "electricity";
@@ -303,6 +310,18 @@ impl<'a> Gen<'a> {
     fn site_views(&self, site: &Site) -> Vec<Value> {
         let registry = &self.input.registry;
         let r = self.resolved.get(&site.id).cloned().unwrap_or_default();
+        // je Plan die Etage, in deren Subview er kommt (nur Modus floors und eine Etage des Standorts)
+        let plans: Vec<(&Plan, Option<&String>)> = (self.input.plans.iter())
+            .filter(|p| {
+                p.site.as_ref() == Some(&site.id)
+                    && p.extra.get("draft") != Some(&Value::Bool(true))
+            })
+            .map(|p| {
+                let floor = (p.floor.as_ref())
+                    .filter(|f| site.mode == SiteMode::Floors && r.floors.contains(f));
+                (p, floor)
+            })
+            .collect();
         let mut sections = Vec::new();
         let mut subviews = Vec::new();
         match site.mode {
@@ -348,19 +367,18 @@ impl<'a> Gen<'a> {
                         .areas
                         .iter()
                         .filter(|a| a.floor_id.as_ref() == Some(floor));
-                    let mut sub = view(
-                        &floor_path(site, floor),
-                        name,
-                        areas
-                            .filter_map(|a| self.area_section(&a.area_id))
-                            .collect(),
-                    );
+                    let mut sub_sections: Vec<Value> = areas
+                        .filter_map(|a| self.area_section(&a.area_id))
+                        .collect();
+                    sub_sections.extend(self.plan_section(&plans, Some(floor)));
+                    let mut sub = view(&floor_path(site, floor), name, sub_sections);
                     sub["subview"] = json!(true);
                     sub["back_path"] = json!(site.id);
                     subviews.push(sub);
                 }
             }
         }
+        sections.extend(self.plan_section(&plans, None));
         let title = if site.name.is_empty() {
             &site.id
         } else {
@@ -375,6 +393,19 @@ impl<'a> Gen<'a> {
             }
         }
         views
+    }
+
+    /// Sektion „Lageplan“ mit je einer `multisite-plan-card` für die Pläne dieser Etage (None = Standort-View).
+    fn plan_section(
+        &self,
+        plans: &[(&Plan, Option<&String>)],
+        floor: Option<&String>,
+    ) -> Option<Value> {
+        let cards: Vec<Value> = (plans.iter())
+            .filter(|(_, f)| *f == floor)
+            .map(|(p, _)| json!({"type": "custom:multisite-plan-card", "plan": p.id}))
+            .collect();
+        (!cards.is_empty()).then(|| titled(self.t.plan, cards))
     }
 
     /// Überschrift (Bereichsname) und Tiles eines Bereichs; leer, wenn er keine Geräte hat.

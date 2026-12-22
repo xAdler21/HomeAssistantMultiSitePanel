@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from .corecall import call
 from .data import MultisiteConfigEntry, MultisiteData
 from .energy import async_missing_statistics
+from .plans import async_plan_issues
 from .registry import registry_snapshot
 
 
@@ -17,7 +18,7 @@ def _prefixed(issues: list[dict[str, Any]], prefix: str) -> list[dict[str, Any]]
 
 
 async def async_diagnose(hass: HomeAssistant, data: MultisiteData) -> list[dict[str, Any]]:
-    """Alle Hinweise (Plan 6.7): Standorte, Energie, Statistiken, Automaton. Pfade mit Bereichspräfix."""
+    """Alle Hinweise (Plan 6.7) aus allen Bereichen, Pfade mit Bereichspräfix."""
     issues = _prefixed(call(data.core.sites_diagnose, data.sites, registry_snapshot(hass)), "sites")
     issues += _prefixed(call(data.core.energy_diagnose, data.energy), "energy")
     known = set(hass.states.async_entity_ids())
@@ -43,6 +44,8 @@ async def async_diagnose(hass: HomeAssistant, data: MultisiteData) -> list[dict[
         }
         for sid in await async_missing_statistics(hass, data)
     ]
+    plans = call(data.core.plans_diagnose, {"plans": data.plans}, data.sites)
+    issues += _prefixed(plans + await async_plan_issues(hass, data), "plans")
     for circuit_id, circuit in data.automaton.circuits.items():
         issues += _prefixed(call(data.core.automaton_validate, circuit), f"automaton.{circuit_id}")
     return issues

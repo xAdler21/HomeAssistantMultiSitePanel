@@ -44,8 +44,10 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 | `sites_normalize(config)` | `SitesConfig` | `SitesConfig` (normalisiert) oder Fehler mit Issues |
 | `sites_resolve(config, registry)` | `SitesConfig`, `Registry` | `{site_id: {"floors": [floor_id], "areas": [area_id], "extra_areas": [area_id]}}`; `extra_areas` = Bereiche aus `areas`, die nicht schon über eine eigene Etage dazugehören |
 | `sites_diagnose(config, registry)` | dito | `[Issue]` (leere Standorte, unbekannte Etagen/Bereiche, doppelte Zuordnung) |
+| `plans_normalize(config)` | `PlansConfig` | `PlansConfig` (normalisiert) oder Fehler mit Issues |
+| `plans_diagnose(config, sites)` | `PlansConfig`, `SitesConfig` | `[Issue]` der Lagepläne (Fehler und Warnungen) |
 | `strategy_generate(input)` | `StrategyInput` | Lovelace-Dashboard-Konfiguration (JSON) |
-| `migrate_v04(old, registry)` | alte `config` aus `.storage/multisite_panel.config`, `Registry` | `{"sites": SitesConfig, "energy": EnergyConfig, "plans": [..], "issues": [Issue]}` |
+| `migrate_v04(old, registry)` | alte `config` aus `.storage/multisite_panel.config`, `Registry` | `{"sites": SitesConfig, "energy": EnergyConfig, "plans": [Plan], "issues": [Issue]}` |
 
 ```jsonc
 // SitesConfig (Store multisite_panel.sites, Version 1)
@@ -86,8 +88,28 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 
 // StrategyInput – alle Felder optional, config muss normalisiert sein
 { "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": true},
-  "options": {"navbar": false, "energy": true}, "energy": EnergyConfig|null, "language": "de"|"en"|null }
+  "options": {"navbar": false, "energy": true}, "energy": EnergyConfig|null, "language": "de"|"en"|null,
+  "plans": [Plan] }                // normalisiert, wie `plans` aus config/subscribe
+
+// PlansConfig (Store multisite_panel.plans, Version 1); unbekannte Schlüssel bleiben erhalten (auch je Plan/Punkt)
+{ "plans": [{
+    "id": "hof",                   // [a-z0-9_]+, eindeutig; fehlt sie, entsteht sie aus dem Namen (hof, hof_2, …; sonst plan)
+    "name": "Hof",                 // Pflicht
+    "site": "firma"|null,          // Standort-ID (unbekannt: Warnung unknown_site, ohne: plan_without_site)
+    "floor": "eg"|null,            // Etage des Standorts → Karte in deren Subview (fremde Etage: floor_not_in_site)
+    "image": "plan-0123456789abcdef.jpg"|null,   // nur plan-[0-9a-f]{16}.(jpg|png|webp), sonst Fehler invalid_image
+    "width": 1600|null, "height": 900|null,      // Bildgröße in Pixeln (> 0, sonst null)
+    "markers": [{"entity_id": "light.hof",       // Pflicht (missing_entity)
+                 "x": 48.5|null, "y": 61.2|null, // Prozent der Bildbreite/-höhe 0–100 (wie 0.4); null = nicht platziert;
+                                                 // außerhalb 0–100: Warnung marker_outside
+                 "name": null, "icon": null}]
+}] }
 ```
+
+Lagepläne: Fehler (`invalid_id`, `duplicate_id`, `missing_name`, `invalid_image`, `missing_entity`) verhindern
+das Speichern; `plans_diagnose` liefert dazu die Warnungen zu Standort, Etage und Punkten. `draft: true` (aus 0.4
+`entwurf`, an Plan oder Punkt) bleibt als unbekannter Schlüssel erhalten; Pläne mit `draft: true` fehlen im
+Dashboard, Punkte mit `draft: true` blendet die Karte aus.
 
 Regeln der Strategie (Plan 5.2): Domains aus `general.domains`; ausgeschlossen sind versteckte und
 deaktivierte Entitäten, `entity_category` config/diagnostic und das Label `general.hide_label`. Der Bereich
@@ -99,14 +121,20 @@ Gleichstand nach Originaltext, dann entity_id; leerer Name = Teil der Entitäts-
 Standorte mit `draft: true` (aus 0.4 `entwurf`) fehlen im Dashboard. `users` → `visible: [{user: id}]`.
 Ausgabe nur normale Karten (`tile`, `heading`, `statistics-graph`, …) und `custom:multisite-*`; eigene Karten
 tragen den View-Pfad im Feld `view` (`multisite-site-card {site, view}`, `multisite-floor-card {site, floor,
-view}`) und navigieren relativ.
+view}`) und navigieren relativ. Lagepläne: je Plan eines Standorts (ohne Entwürfe) eine Karte
+`{"type": "custom:multisite-plan-card", "plan": <id>}` in einer Sektion „Lageplan“ am Ende des Standort-Views; mit
+`floor` einer Etage des Standorts (Modus `floors`) stattdessen am Ende von deren Subview. Pläne ohne oder mit
+unbekanntem Standort erscheinen nicht.
 
 Übernahme aus 0.4 (`migrate_v04`, Einzelheiten in `rust/sites/src/migrate.rs`): `standorte` → `sites` (IDs
 werden bei Bedarf umbenannt, Warnung `site_id_changed`; Etagen nach ID oder Name; eine Etage nur beim ersten
 Standort; `entwurf` → `draft: true`). `wetter`, `aussentemperatur`, `favoriten_label` → `general`.
 `benutzer` → `sites[].users` (genau, wenn `registry.users` mitkommt, sonst Warnung `users_review`).
 `versorgung` → Energie-Knoten `meter` je Anschluss, PV als `<id>_pv` dahinter, `versorgt` → `building`; alle
-Knoten `review: true`; `internet`/`sonstiges` werden übersprungen. `plaene` → `plans`. Alles andere wird
+Knoten `review: true`; `internet`/`sonstiges` werden übersprungen. `plaene` → `plans`: `standort` → `site` (neue
+ID), `bild`/`breite`/`hoehe` → `image`/`width`/`height`, `punkte` → `markers` (`entity` → `entity_id`, x/y bleiben
+Prozent), `entwurf` → `draft: true`; IDs wie bei Standorten (`plan_id_changed`), ungültige Bildnamen
+(`invalid_image`) und Punkte ohne Entität werden nicht übernommen, das Ergebnis besteht `plans_normalize`. Alles andere wird
 verworfen und als `dropped_keys` gemeldet (auch `favoriten` und `ausblenden`: 1.0 arbeitet nur mit Labels).
 
 ### 2.2 Energie (`msp_energy`)
@@ -253,6 +281,7 @@ custom_components/multisite_panel/
   core.py            lädt multisite_core (installiert oder native/<plattform>/multisite_core.abi3.so)
   const.py           Konstanten
   store.py           Stores (sites, energy, automaton, automaton_state, plans) + Import aus 0.4
+  plans.py           Lagepläne: Bild hochladen/ausliefern, speichern, ungenutzte Bilder aufräumen, Diagnose
   frontend.py        statische Pfade, Extra-JS, Panels
   websocket.py       alle Befehle (Lesen: alle, Schreiben: require_admin)
   sites.py           Speichern + Labels standort_<id> abgleichen
@@ -263,7 +292,10 @@ custom_components/multisite_panel/
 ```
 
 - Stores: `multisite_panel.sites`, `.energy`, `.automaton`, `.automaton_state` (Snapshot + gekürztes Log),
-  `.plans` (Lagepläne aus 0.4). Alle mit `version` 1, Migrationen über eine `Store`-Unterklasse.
+  `.plans` (`PlansConfig`, Lagepläne). Alle mit `version` 1, Migrationen über eine `Store`-Unterklasse. Beim
+  Laden laufen die Lagepläne durch `plans_normalize`; Einträge noch im 0.4-Format (frühere 1.0-Stände übernahmen
+  `plaene` unverändert; erkannt an `bild`, `punkte`, `standort`, `breite`, `hoehe`) vorher durch `migrate_v04`
+  mit den heutigen Standorten als `standorte`.
 - Import aus 0.4: Fehlt der Store `sites` und gibt es `.storage/multisite_panel.config`, ruft die Einrichtung
   `migrate_v04` auf, speichert das Ergebnis, meldet „bitte prüfen“ als Reparaturen-Hinweis und lässt die alte
   Datei liegen.
@@ -274,8 +306,9 @@ custom_components/multisite_panel/
   | `config/subscribe` | – | Ereignisse `{"sites", "energy", "plans", "version"}` sofort und nach jedem Speichern |
   | `sites/save` (Admin) | `config` | `{"config"}` normalisiert; Fehler `invalid` mit `issues` |
   | `sites/diagnose` | – | `{"issues"}` der Standorte |
-  | `diagnose` (Admin) | – | `{"issues"}` aller Bereiche, Pfade mit Präfix `sites.`, `energy.`, `automaton.<id>.` |
+  | `diagnose` (Admin) | – | `{"issues"}` aller Bereiche, Pfade mit Präfix `sites.`, `energy.`, `plans.`, `automaton.<id>.`; zu den Lageplänen auch `missing_image` (Datei fehlt) und `unknown_entity` (Punkt) |
   | `energy/save` (Admin) | `config` | `{"config"}` |
+  | `plans/save` (Admin) | `config` (`PlansConfig`) | `{"config"}` normalisiert; Fehler `invalid` mit `issues`; danach Aufräumen der Bilder |
   | `energy/balance` | `medium`, `period` (`day`/`week`/`month`/`year`), `offset` (≤ 0), `site` | `{"start", "end", "balance"}` |
   | `energy/ems_suggest` (Admin) | – | `{"suggestions", "templates"}` |
   | `automaton/list` (Admin) | – | `{"circuits": [Kurzfassung], "catalog": [BlockDef]}` |
@@ -284,7 +317,18 @@ custom_components/multisite_panel/
   | `automaton/delete` (Admin) | `circuit_id` | – |
   | `automaton/subscribe` (Admin) | `circuit_id` | Ereignisse `{"values", "log"}` zuerst vollständig, dann nur Änderungen |
   | `export` (Admin) | `format` (`yaml`/`json`) | `{"text"}` mit `sites`, `energy`, `plans`, `automaton` |
-  | `import` (Admin) | `text`, `source` (`export`/`v04`) | `{"issues"}` |
+  | `import` (Admin) | `text`, `source` (`export`/`v04`) | `{"issues"}`; ersetzt Standorte, Energie und (falls im Text) Lagepläne |
+
+  `config/subscribe` liefert `plans` als Liste (`PlansConfig.plans`).
+- Bilder der Lagepläne (HTTP, `requires_auth`), abgelegt in `hass.config.path("multisite_panel")`:
+
+  | Aufruf | Zweck |
+  |---|---|
+  | `POST /api/multisite_panel/image` (Admin, sonst 401) | Bild roh im Body, `Content-Type` `image/jpeg`, `image/png` oder `image/webp` (sonst 415 `unsupported_type`), bis 40 MB (beim Lesen geprüft, sonst 413 `too_large`), leer 400 `empty`; Antwort `{"file": "plan-<sha256:16>.<ext>", "bytes"}` |
+  | `GET /api/multisite_panel/image/{file}` | Bild an angemeldete Benutzer (`<img>` über `auth/sign_path`); nur Namen im Muster, sonst 404; `Cache-Control: immutable` |
+
+  Beim Speichern der Lagepläne (`plans/save`, `import`) werden Bilder gelöscht, die weder ein Plan noch
+  `sites[].image` nutzt und die älter als 24 h sind (auch nie benutzte Uploads).
 
   Prüfen, Probelauf und Blockkatalog des Automaton laufen im Browser über WASM (Entscheidung E4), darum gibt
   es dafür keine Websocket-Befehle.

@@ -43,6 +43,7 @@ export function strategyInput(payload: ConfigPayload, hass: Hass, options: { nav
     options,
     energy: payload.energy ?? null,
     language: hass.locale?.language ?? hass.language ?? null,
+    plans: payload.plans ?? [],
   };
 }
 

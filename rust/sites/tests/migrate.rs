@@ -4,6 +4,7 @@
 use msp_common::{Issue, Level};
 use msp_sites::migrate::{MigrateResult, migrate_v04};
 use msp_sites::normalize::{is_id, normalize};
+use msp_sites::plans::{self, PlansConfig};
 use msp_sites::registry::Registry;
 use serde_json::{Value, json};
 
@@ -39,6 +40,16 @@ fn assert_valid(r: &MigrateResult) {
         "{issues:?}"
     );
     assert_eq!(again, r.sites, "normalize ist idempotent");
+    let config = PlansConfig {
+        plans: r.plans.clone(),
+        ..Default::default()
+    };
+    let (again, issues) = plans::normalize(config, Some(&r.sites));
+    assert!(
+        !issues.iter().any(|i| i.level == Level::Error),
+        "{issues:?}"
+    );
+    assert_eq!(again.plans, r.plans, "Lagepläne normalisiert");
     assert!(
         !r.issues.iter().any(|i| i.level == Level::Error),
         "{:?}",
@@ -173,7 +184,7 @@ fn beispiel_konfiguration() {
     );
     assert!(edges.contains(&json!({"from": "brunnen", "to": "brunnen_feld"})));
     assert_eq!(r.energy["heating_systems"], json!([]));
-    assert_eq!(r.plans, Vec::<Value>::new());
+    assert!(r.plans.is_empty());
 
     assert_eq!(
         codes(&r.issues),
@@ -310,9 +321,7 @@ fn standorte_ids_etagen_bereiche_entwuerfe() {
             {"id": "·", "name": "Zeichen"},
             3
         ],
-        "versorgung": [{"id": "gas", "art": "gas", "standorte": ["Haus-1", "haus_1"]}],
-        "plaene": [{"id": "areal", "name": "Areal", "bild": "plan-0123456789abcdef.jpg", "entwurf": true,
-                    "punkte": [{"entity": "light.hof", "x": 48.5, "y": 61.2}]}]
+        "versorgung": [{"id": "gas", "art": "gas", "standorte": ["Haus-1", "haus_1"]}]
     }));
     assert_valid(&r);
     let s = &r.sites.sites;
@@ -339,13 +348,6 @@ fn standorte_ids_etagen_bereiche_entwuerfe() {
     // Verweise folgen der neuen ID
     assert_eq!(node(&r, "gas_haus_1")["site"], json!("haus_1"));
     assert_eq!(node(&r, "gas_haus_1_2")["site"], json!("haus_1_2"));
-    assert_eq!(
-        r.plans,
-        vec![
-            json!({"id": "areal", "name": "Areal", "bild": "plan-0123456789abcdef.jpg", "entwurf": true,
-                                    "punkte": [{"entity": "light.hof", "x": 48.5, "y": 61.2}]})
-        ]
-    );
     assert_eq!(
         codes(&r.issues),
         [
@@ -548,4 +550,68 @@ fn sichtfilter_mit_benutzerliste() {
         ]
     );
     assert!(r.issues[0].message.contains("„Unbekannt“"));
+}
+
+#[test]
+fn lageplaene() {
+    // 0.4: x/y in Prozent des Bilds, `breite`/`hoehe` in Pixeln, Standort per alter ID, Entwürfe ausgeblendet
+    let r = run(json!({
+        "standorte": [{"id": "Haus-1", "name": "Haus"}],
+        "plaene": [
+            {"id": "areal", "name": "Areal", "standort": "Haus-1", "bild": "plan-0123456789abcdef.jpg",
+             "breite": 4000, "hoehe": "3000", "entwurf": true, "zoom": 2,
+             "punkte": [{"entity": "light.hof", "x": 48.5, "y": 61.2},
+                        {"entity": "switch.pumpe", "x": "120", "y": 5, "name": "Pumpe", "icon": "mdi:pump",
+                         "entwurf": true, "farbe": "blau"},
+                        {"x": 1, "y": 2}, "light.x"]},
+            {"name": "Areal", "bild": "../geheim.jpg", "standort": "fehlt", "breite": -5},
+            {"id": "Areal", "punkte": "kaputt"},
+            5
+        ]
+    }));
+    assert_valid(&r);
+    let plans = serde_json::to_value(&r.plans).unwrap();
+    assert_eq!(
+        plans[0],
+        json!({"id": "areal", "name": "Areal", "site": "haus_1", "floor": null, "image": "plan-0123456789abcdef.jpg",
+        "width": 4000, "height": 3000, "draft": true, "markers": [
+            {"entity_id": "light.hof", "x": 48.5, "y": 61.2, "name": null, "icon": null},
+            {"entity_id": "switch.pumpe", "x": 120.0, "y": 5.0, "name": "Pumpe", "icon": "mdi:pump", "draft": true}
+        ]})
+    );
+    assert_eq!(
+        plans[1],
+        json!({"id": "areal_2", "name": "Areal", "site": null, "floor": null, "image": null,
+               "width": null, "height": null, "markers": []})
+    );
+    assert_eq!(plans[2]["id"], json!("areal_3"));
+    assert_eq!(plans[2]["name"], json!("Lageplan"));
+    assert_eq!(plans.as_array().unwrap().len(), 3);
+    assert_eq!(
+        codes(&r.issues),
+        [
+            ("site_id_changed", "standorte[0].id"),
+            ("draft", "plaene[0].punkte[1]"),
+            ("invalid_entry", "plaene[0].punkte[2]"),
+            ("invalid_entry", "plaene[0].punkte[3]"),
+            ("draft", "plaene[0]"),
+            ("unknown_site", "plaene[1].standort"),
+            ("invalid_image", "plaene[1].bild"),
+            ("plan_id_changed", "plaene[2].id"),
+            ("invalid_entry", "plaene[2].punkte[0]"),
+            ("invalid_entry", "plaene[3]"),
+            ("dropped_keys", "plaene"),
+            ("marker_outside", "plans[0].markers[1]"),
+        ]
+    );
+    assert!(r.issues.iter().all(|i| i.level == Level::Warning));
+    assert!(
+        r.issues[10].message.ends_with(": punkte.farbe, zoom"),
+        "{}",
+        r.issues[10].message
+    );
+    assert_eq!(
+        r.issues[7].message,
+        "ID „Areal“ wird zu „areal_3“ (nur a–z, 0–9 und _, eindeutig)"
+    );
 }

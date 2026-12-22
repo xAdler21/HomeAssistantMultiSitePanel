@@ -504,3 +504,5 @@ Stand 2026-12-16. Abweichungen vom Plan oben, mit dem Nutzer geklärt oder aus s
 | E16 | Energie-Filter nimmt genau ein Medium; ein anderes Medium an einer Kante ist nur eine Warnung (`energy_diagnose`). | Flussbild und Bilanz sind je Medium; gemischte Kanten (Gas → Kessel → Wärme) sind normal. |
 | E17 | 0.4-`entwurf`: Standorte kommen als `draft: true` an und fehlen im Dashboard (nur im Einrichtungs-Panel). `favoriten`/`ausblenden` (Entitätslisten) werden nicht übernommen, nur als `dropped_keys` gemeldet. | Verhalten wie in 0.4; 1.0 arbeitet mit Labels statt Listen. |
 | E18 | Python-Klasse `Engine` ist thread-sicher (kein `unsendable`). | HA kann das Objekt in einem anderen Thread freigeben; sonst bliebe es mit Warnung im Speicher. |
+| E19 | Die Lageplan-Karte (Phase 8, „optional“) wird gebaut: `multisite-plan-card`, Einrichtung im Bereich „Lagepläne“, der Import übersetzt `plaene`. | 0.4 hatte sie; ohne Karte gingen die eingerichteten Pläne beim Umstieg verloren. |
+| E20 | Punkte auf Lageplänen stehen in **Prozent** der Bildbreite/-höhe (0–100), nicht in Pixeln. | So speicherte es 0.4; unabhängig von der Bildgröße, die in 0.4 oft fehlt. |

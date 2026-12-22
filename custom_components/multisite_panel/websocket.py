@@ -19,8 +19,10 @@ from .corecall import CoreError, call
 from .data import MultisiteData, loaded_data
 from .diagnostics import async_diagnose
 from .energy import async_balance, ems_entities
+from .plans import async_save_plans
 from .registry import async_registry_with_users, registry_snapshot
 from .sites import async_save_sites
+from .store import normalize_plans
 
 type Handler = Callable[[HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], MultisiteData], Any]
 
@@ -95,6 +97,19 @@ async def ws_energy_save(
     connection.send_result(msg["id"], {"config": normalized})
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "multisite_panel/plans/save", probatio.Required("config"): dict}
+)
+@websocket_api.async_response
+@_with_data
+async def ws_plans_save(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], data: MultisiteData
+) -> None:
+    plans = await async_save_plans(hass, data, msg["config"].get("plans", []))
+    connection.send_result(msg["id"], {"config": {"plans": plans}})
+
+
 @websocket_api.websocket_command({probatio.Required("type"): "multisite_panel/sites/diagnose"})
 @websocket_api.async_response
 @_with_data
@@ -155,7 +170,7 @@ async def ws_export(
 async def ws_import(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], data: MultisiteData
 ) -> None:
-    """Export oder 0.x-Konfiguration (YAML/JSON) einspielen; ersetzt Standorte und Energie."""
+    """Export oder 0.x-Konfiguration (YAML/JSON) einspielen; ersetzt Standorte, Energie und Lagepläne."""
     try:
         content = await hass.async_add_executor_job(yaml.safe_load, msg["text"])
     except yaml.YAMLError as err:
@@ -183,12 +198,15 @@ async def ws_import(
         )
         return
     energy: dict[str, Any] = call(data.core.energy_normalize, content.get("energy") or {})
+    plans = content.get("plans")
+    if isinstance(plans, list):
+        # vor dem Speichern prüfen, damit ein Fehler nichts halb einspielt
+        normalize_plans(data.core, plans, content.get("sites"))
     await async_save_sites(hass, data, content.get("sites") or {})
     await data.stores.energy.async_save(energy)
     data.energy = energy
-    if isinstance(content.get("plans"), list):
-        data.plans = content["plans"]
-        await data.stores.plans.async_save({"plans": data.plans})
+    if isinstance(plans, list):
+        await async_save_plans(hass, data, plans)
     for circuit in content.get("automaton") or []:
         try:
             await data.automaton.async_save_circuit(circuit)
@@ -332,6 +350,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_sites_diagnose,
         ws_diagnose,
         ws_energy_save,
+        ws_plans_save,
         ws_energy_balance,
         ws_energy_ems_suggest,
         ws_export,

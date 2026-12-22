@@ -1,7 +1,7 @@
 //! Import der Konfiguration aus Version 0.4 (Plan Abschnitt 9). `standorte` → Standorte (Etagen und
 //! Bereiche per ID oder Name → IDs, reservierte IDs umbenannt), Benutzer-Sichtfilter → `users`,
-//! `versorgung` → Energie-Knoten und -Kanten (alle `review: true`, PV als Kind des Zählers), `plaene`
-//! unverändert; alles andere wird verworfen und gemeldet. Pfade in den Hinweisen zeigen auf die alte
+//! `versorgung` → Energie-Knoten und -Kanten (alle `review: true`, PV als Kind des Zählers), `plaene` →
+//! Lagepläne (`plans.rs`); alles andere wird verworfen und gemeldet. Pfade in den Hinweisen zeigen auf die alte
 //! Konfiguration. Das Ergebnis besteht `normalize` ohne Fehler.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::model::{General, Site, SitesConfig};
 use crate::normalize::{is_id, is_reserved, normalize};
+use crate::plans::{self, Marker, Plan, PlansConfig, is_image_name};
 use crate::registry::Registry;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -19,8 +20,8 @@ pub struct MigrateResult {
     pub sites: SitesConfig,
     /// `EnergyConfig` (docs/architektur.md 2.2)
     pub energy: Value,
-    /// Lagepläne aus `plaene`, unverändert
-    pub plans: Vec<Value>,
+    /// Lagepläne aus `plaene` (normalisiert)
+    pub plans: Vec<Plan>,
     pub issues: Vec<Issue>,
 }
 
@@ -42,6 +43,10 @@ const SITE_KEYS: [&str; 7] = [
     "bereiche_titel",
     "entwurf",
 ];
+const PLAN_KEYS: [&str; 8] = [
+    "id", "name", "standort", "bild", "breite", "hoehe", "punkte", "entwurf",
+];
+const MARKER_KEYS: [&str; 6] = ["entity", "x", "y", "name", "icon", "entwurf"];
 const USER_KEYS: [&str; 4] = ["id", "name", "standorte", "entwurf"];
 const SUPPLY_KEYS: [&str; 18] = [
     "id",
@@ -92,7 +97,7 @@ pub fn migrate_v04(old: Value, registry: &Registry) -> MigrateResult {
     let (mut sites, ids) = migrate_sites(old, registry, &mut issues);
     migrate_users(old, &ids, registry, &mut sites, &mut issues);
     let energy = migrate_energy(old, &ids, &sites, &mut issues);
-    let plans = list(old.get("plaene")).into_iter().cloned().collect();
+    let plans = migrate_plans(old, &ids, &mut issues);
 
     let general = General {
         weather: text(old.get("wetter")),
@@ -336,6 +341,121 @@ fn migrate_users(
         issues.push(Issue::warning("users_review", "benutzer", msg));
     }
     report_dropped(issues, "benutzer", dropped);
+}
+
+/// Lagepläne: `standort` → neue Standort-ID, `bild`/`breite`/`hoehe` → `image`/`width`/`height`, `punkte` →
+/// `markers` (`entity` → `entity_id`, x/y bleiben Prozent); Entwürfe als `draft: true`.
+fn migrate_plans(
+    old: &Map<String, Value>,
+    ids: &[(String, String)],
+    issues: &mut Vec<Issue>,
+) -> Vec<Plan> {
+    let mut plans = Vec::new();
+    let mut used = HashSet::new();
+    let mut dropped = BTreeSet::new();
+    for (i, p) in list(old.get("plaene")).into_iter().enumerate() {
+        let path = format!("plaene[{i}]");
+        let Some(p) = p.as_object() else {
+            let msg = "Eintrag ist kein Objekt: nicht übernommen";
+            issues.push(Issue::warning("invalid_entry", path, msg));
+            continue;
+        };
+        extra_keys(p, &PLAN_KEYS, "", &mut dropped);
+        let name = text(p.get("name")).unwrap_or_else(|| "Lageplan".into());
+        let old_id = text(p.get("id"));
+        let base = match &old_id {
+            Some(id) if is_id(id) => id.clone(),
+            _ => Some(slug(old_id.as_deref().unwrap_or(&name)))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "plan".into()),
+        };
+        let id = unique(base, &mut used);
+        if let Some(old_id) = old_id.filter(|x| *x != id) {
+            let msg = format!("ID „{old_id}“ wird zu „{id}“ (nur a–z, 0–9 und _, eindeutig)");
+            issues.push(Issue::warning("plan_id_changed", format!("{path}.id"), msg));
+        }
+        let site = site_ref(ids, p.get("standort"), format!("{path}.standort"), issues);
+        let mut image = text(p.get("bild"));
+        if let Some(bad) = image.take_if(|b| !is_image_name(b)) {
+            let msg = format!("Bilddatei „{bad}“ ist kein hochgeladenes Bild: nicht übernommen");
+            issues.push(Issue::warning("invalid_image", format!("{path}.bild"), msg));
+        }
+        let size = |key: &str| {
+            num(p.get(key))
+                .filter(|v| *v >= 1.0)
+                .map(|v| v.round() as u32)
+        };
+        let mut markers = Vec::new();
+        for (k, m) in list(p.get("punkte")).into_iter().enumerate() {
+            let mp = format!("{path}.punkte[{k}]");
+            let Some(m) = m.as_object() else {
+                let msg = "Punkt ist kein Objekt: nicht übernommen";
+                issues.push(Issue::warning("invalid_entry", mp, msg));
+                continue;
+            };
+            extra_keys(m, &MARKER_KEYS, "punkte.", &mut dropped);
+            let Some(entity_id) = text(m.get("entity")) else {
+                let msg = "Punkt ohne Entität: nicht übernommen";
+                issues.push(Issue::warning("invalid_entry", mp, msg));
+                continue;
+            };
+            let mut marker = Marker {
+                entity_id,
+                x: num(m.get("x")),
+                y: num(m.get("y")),
+                name: text(m.get("name")),
+                icon: text(m.get("icon")),
+                extra: Map::new(),
+            };
+            if yes(m.get("entwurf")) {
+                marker.extra.insert("draft".into(), Value::Bool(true));
+                let msg = format!(
+                    "Punkt „{}“ ist ein Entwurf: als „draft“ übernommen, bitte prüfen",
+                    marker.entity_id
+                );
+                issues.push(Issue::warning("draft", mp, msg));
+            }
+            markers.push(marker);
+        }
+        let mut plan = Plan {
+            id,
+            name,
+            site,
+            floor: None,
+            image,
+            width: size("breite"),
+            height: size("hoehe"),
+            markers,
+            extra: Map::new(),
+        };
+        if yes(p.get("entwurf")) {
+            plan.extra.insert("draft".into(), Value::Bool(true));
+            let msg = format!(
+                "Lageplan „{}“ ist ein Entwurf: als „draft“ übernommen, bitte prüfen",
+                plan.name
+            );
+            issues.push(Issue::warning("draft", path, msg));
+        }
+        plans.push(plan);
+    }
+    report_dropped(issues, "plaene", dropped);
+    let config = PlansConfig {
+        plans,
+        extra: Map::new(),
+    };
+    let (config, more) = plans::normalize(config, None);
+    issues.extend(more);
+    config.plans
+}
+
+/// Zahl oder Zahl als Text (wie `num()` in 0.4); sonst None.
+fn num(v: Option<&Value>) -> Option<f64> {
+    match v? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|v| v.is_finite())
 }
 
 /// Pro Anschluss ein Knoten `meter`, pro versorgtem Gebäude/Standort ein Knoten `building` mit Kante.
@@ -606,7 +726,7 @@ fn key(s: &str) -> String {
 }
 
 /// `[a-z0-9_]+` aus beliebigem Text (Umlaute ausgeschrieben); kann leer sein.
-fn slug(s: &str) -> String {
+pub(crate) fn slug(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars().flat_map(char::to_lowercase) {
         match c {
@@ -622,7 +742,7 @@ fn slug(s: &str) -> String {
     out.trim_end_matches('_').to_string()
 }
 
-fn unique(base: String, used: &mut HashSet<String>) -> String {
+pub(crate) fn unique(base: String, used: &mut HashSet<String>) -> String {
     let mut id = base.clone();
     let mut n = 1;
     while !used.insert(id.clone()) {
