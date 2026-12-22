@@ -25,7 +25,10 @@ DASHBOARD = "msp-probe"
 PREPARE = """
 async ([v04, dashboard]) => {
   const root = document.querySelector("home-assistant");
-  const ws = (msg) => root.hass.callWS(msg);
+  const ws = (msg) =>
+    root.hass.callWS(msg).catch((e) => {
+      throw new Error(`${msg.type} ${JSON.stringify(msg).slice(0, 300)}: ${JSON.stringify(e)}`);
+    });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const old = JSON.parse(v04);
   const areas = [];
