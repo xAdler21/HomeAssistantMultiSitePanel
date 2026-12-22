@@ -256,7 +256,7 @@ def check_phone(page: Page, look: Any) -> list[str]:
         page.locator("multisite-setup-panel").evaluate(
             """(p) => {
               const { sites } = p.draft;
-              p.edit({ ...p.draft, sites: [...sites, { ...sites[0], id: "neu", name: "Ganz neu" }] });
+              p.edit({ ...p.draft, sites: [...sites, { ...sites[0], id: "neu", name: "Ganz neu", floors: [], areas: [] }] });
               p.site = sites.length;
             }"""
         )
