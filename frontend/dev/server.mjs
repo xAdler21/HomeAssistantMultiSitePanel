@@ -50,7 +50,7 @@ const rebuild = () =>
 const IMAGE_URL = "/api/multisite_panel/image";
 const IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const images = new Map([["plan-00000000000000d0.png", { type: "image/svg+xml", body: await readFile(join(DEV, "demo-plan.svg")) }]]);
-async function image(req, res, url) {
+async function image(req, res, path) {
   const json = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
@@ -69,8 +69,8 @@ async function image(req, res, url) {
     images.set(file, { type: req.headers["content-type"], body });
     return json(200, { file, bytes: body.length });
   }
-  if (!(Number(url.searchParams.get("authSig")) > Date.now())) return error(401, undefined, "401: Unauthorized");
-  const found = images.get(url.pathname.slice(IMAGE_URL.length + 1));
+  if (!["Bearer dev-admin", "Bearer dev-gast"].includes(req.headers.authorization)) return error(401, undefined, "401: Unauthorized");
+  const found = images.get(path.slice(IMAGE_URL.length + 1));
   if (!found) return error(404, undefined, "404: Not Found");
   res.writeHead(200, { "Content-Type": found.type, "Cache-Control": "private, max-age=31536000, immutable" });
   res.end(found.body);
@@ -99,7 +99,7 @@ createServer(async (req, res) => {
       if (build.error) send(res, 500, ".html", errorPage(build.error));
       else send(res, 200, ".html", html);
     } else if (path === IMAGE_URL || path.startsWith(`${IMAGE_URL}/`)) {
-      await image(req, res, url);
+      await image(req, res, path);
     } else if (path.startsWith(`${DIST}/`)) {
       const build = pending ? await pending : (latest ?? (await rebuild()));
       const name = path.slice(DIST.length + 1);

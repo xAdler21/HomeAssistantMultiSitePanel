@@ -84,7 +84,7 @@ Vorlage „Allgemein“ mit frei benannten Werten.
 ## 7. Lagepläne
 
 **Multi-Site → Lagepläne**: Plan anlegen, Standort wählen und ein Luftbild oder einen Grundriss hochladen (JPG, PNG oder
-WebP bis 40 MB). Danach auf das Bild tippen und die Entität für diese Stelle aussuchen. Punkte lassen sich ziehen oder
+WebP; sehr große Bilder werden automatisch verkleinert). Danach auf das Bild tippen und die Entität für diese Stelle aussuchen. Punkte lassen sich ziehen oder
 mit den Pfeiltasten verschieben.
 
 Der Plan erscheint am Ende der Ansicht seines Standorts, mit einer Etage in deren Ansicht. Antippen schaltet Lichter,

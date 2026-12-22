@@ -3,7 +3,7 @@
 import { html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
 import type { EnergyConfig, EnergyNode, Issue, Medium } from "../../../shared/types.ts";
-import { createRow, messages, pickList, select, textInput, type Option, type PickItem } from "../form.ts";
+import { createRow, issueBadge, messages, pickList, select, textInput, type Option, type PickItem } from "../form.ts";
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { suggestId } from "../logic.ts";
 import {
@@ -43,7 +43,6 @@ function nodeList(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
   const s = es(p);
   const i = currentNode(p, cfg);
   const q = s.q.trim().toLowerCase();
-  const errors = (k: number) => own.filter((x) => x.level === "error" && nodeIssue(cfg, x)?.index === k).length;
   const siteName = (id: string | null) => (id ? (p.draft.sites.find((x) => x.id === id)?.name ?? id) : "");
   const rows = cfg.nodes
     .map((node, k) => ({ node, k }))
@@ -90,7 +89,7 @@ function nodeList(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
                   <ha-icon .icon=${KIND_ICONS[node.kind] ?? "mdi:help-circle-outline"}></ha-icon>
                   <span class="grow">${node.name || node.id}<small>${[node.id, kindLabel(p, node.kind), siteName(node.site)].filter(Boolean).join(" · ")}</small></span>
                   ${node.review ? html`<span class="pill">${te(h, "setup.energy.review_badge")}</span>` : nothing}
-                  ${errors(k) ? html`<span class="badge" title=${te(h, "setup.sites.errors", { n: errors(k) })}>${errors(k)}</span>` : nothing}
+                  ${issueBadge(p, own.filter((x) => nodeIssue(cfg, x)?.index === k))}
                 </button>
               </div>`,
             )}

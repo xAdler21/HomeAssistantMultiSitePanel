@@ -42,6 +42,30 @@ test("Demodaten passen zum Rust-Kern, der Mock antwortet wie das Backend", async
   );
   assert.equal(typeof live.values.nodes.dunkel, "boolean");
 
+  // Aktiv-Schalter: Entität zieht mit, Abonnenten bekommen zuerst die Werte, dann das Log
+  const events: { values?: { enabled: boolean }; log?: { kind: string; value: boolean }[] }[] = [];
+  await hass.connection.subscribeMessage<(typeof events)[number]>((e) => events.push(e), { type: "multisite_panel/automaton/subscribe", circuit_id: "hoflicht" });
+  await ws({ type: "multisite_panel/automaton/set_enabled", circuit_id: "hoflicht", enabled: false });
+  assert.deepEqual(events.slice(-2).map((e) => e.values?.enabled ?? [e.log?.[0].kind, e.log?.[0].value]), [false, ["enabled", false]]);
+  assert.equal(latest?.states["switch.automaton_hoflicht"].state, "off");
+  await hass.callService("switch", "turn_on", { entity_id: "switch.automaton_hoflicht" });
+  assert.equal((await ws<{ circuit: { enabled: boolean } }>({ type: "multisite_panel/automaton/get", circuit_id: "hoflicht" })).circuit.enabled, true);
+  await assert.rejects(ws({ type: "multisite_panel/automaton/set_enabled", circuit_id: "gibt_es_nicht", enabled: true }), { code: "not_found" });
+
+  // Taster-Dienst: Ausgang an, nach dem Impuls wieder aus; Schalter entsteht und verschwindet mit dem Schaltplan
+  const output = { id: "aus", type: "switch_out", position: [200, 0], config: { target: { entity_id: ["light.hof"] } } };
+  const taster = { id: "taster", type: "button", position: [0, 0], config: { entity_id: null, duration_s: 0.2 } };
+  await ws({ type: "multisite_panel/automaton/save", circuit: { id: "klingel", name: "Klingel", site: "", category: "other", enabled: true, nodes: [taster, output], edges: [{ id: "e", source: "taster", source_port: "out", target: "aus", target_port: "in" }], notes: [] } });
+  assert.equal(latest?.states["switch.automaton_klingel"].state, "on");
+  const nodes: unknown[] = [];
+  await hass.connection.subscribeMessage<{ values?: { nodes: Record<string, boolean> } }>((e) => e.values && nodes.push(e.values.nodes.aus), { type: "multisite_panel/automaton/subscribe", circuit_id: "klingel" });
+  await hass.callService("multisite_panel", "automaton_trigger_button", { circuit: "klingel", node: "taster" });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.deepEqual(nodes, [false, true, false]);
+  await assert.rejects(hass.callService("multisite_panel", "automaton_trigger_button", { circuit: "klingel", node: "aus" }));
+  await ws({ type: "multisite_panel/automaton/delete", circuit_id: "klingel" });
+  assert.equal(latest?.entities["switch.automaton_klingel"], undefined);
+
   // Schalten ändert Zustände und löst onChange aus
   await hass.callService("homeassistant", "toggle", { entity_id: "light.hof" });
   assert.equal(latest?.states["light.hof"].state, "on");

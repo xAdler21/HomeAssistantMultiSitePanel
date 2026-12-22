@@ -335,6 +335,12 @@ export const undo = <T>(h: History<T>): History<T> =>
 export const redo = <T>(h: History<T>): History<T> =>
   h.future.length ? { past: [...h.past, h.present], present: h.future[0], future: h.future.slice(1) } : h;
 
+/** Aktiv-Schalter außerhalb des Entwurfs umgelegt: der ganze Verlauf zieht mit, sonst drehten Speichern oder Rückgängig ihn zurück. */
+export function withEnabled(h: History<Circuit>, enabled: boolean): History<Circuit> {
+  const set = (c: Circuit) => ({ ...c, enabled });
+  return { ...h, past: h.past.map(set), present: set(h.present), future: h.future.map(set) };
+}
+
 // --- Entwürfe im Browser ---------------------------------------------------------------------
 
 export const DRAFTS_KEY = "msp-automaton-drafts";
@@ -343,7 +349,13 @@ export interface Draft {
   at: number;
   /** noch nie gespeichert */
   isNew: boolean;
+  /** `enabled` des gespeicherten Stands, von dem der Entwurf ausgeht */
+  base?: boolean;
 }
+
+/** Der Entwurf behält seinen Aktiv-Schalter nur, solange der gespeicherte nicht umgelegt wurde (auch: Entwurf ohne `base`). */
+export const rebaseDraft = (d: Draft, saved: Circuit): Circuit => (d.base === saved.enabled ? d.circuit : { ...d.circuit, enabled: saved.enabled });
+
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
 export function readDrafts(storage: Storage): Record<string, Draft> {

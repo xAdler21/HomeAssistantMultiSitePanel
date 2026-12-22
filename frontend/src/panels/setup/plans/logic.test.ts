@@ -43,7 +43,7 @@ test("Entwurf im Browser", () => {
   const memory = new Map<string, string>();
   const storage = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => void memory.set(k, v), removeItem: (k: string) => void memory.delete(k) };
   writePlansDraft(storage, "u", cfg(), { plans: [] }, 5);
-  assert.deepEqual(readPlansDraft(storage, "u"), { draft: cfg(), at: 5 });
+  assert.deepEqual(readPlansDraft(storage, "u"), { draft: cfg(), base: { plans: [] }, at: 5 });
   writePlansDraft(storage, "u", cfg(), cfg());
   assert.equal(memory.size, 0);
   memory.set(plansDraftKey("u"), JSON.stringify({ draft: { plans: [{}] }, at: 1 }));

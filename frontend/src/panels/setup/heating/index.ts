@@ -3,7 +3,7 @@
 import { html, nothing } from "lit";
 import type { EnergyConfig, Issue } from "../../../shared/types.ts";
 import { apiError } from "../../../shared/ws.ts";
-import { createRow, iconButton, messages, select, textInput, type Option } from "../form.ts";
+import { createRow, iconButton, issueBadge, messages, select, textInput, type Option } from "../form.ts";
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { suggestId } from "../logic.ts";
 import { isHeatingIssue } from "../energy/logic.ts";
@@ -45,7 +45,6 @@ function systemList(p: SetupPanel, cfg: EnergyConfig, own: Issue[], i: number) {
   const h = p.hass;
   const s = es(p);
   const tpl = templates(p);
-  const errors = (k: number) => own.filter((x) => x.level === "error" && x.path.startsWith(`heating_systems[${k}]`)).length;
   const nodeName = (id: string) => cfg.nodes.find((n) => n.id === id)?.name || id;
   const add = (name: string) => {
     edit(p, { ...cfg, heating_systems: [...cfg.heating_systems, newSystem(cfg, suggestId(name, cfg.heating_systems.map((x) => x.id)), name)] });
@@ -64,7 +63,7 @@ function systemList(p: SetupPanel, cfg: EnergyConfig, own: Issue[], i: number) {
             <span class="grow"
               >${x.name || x.id}<small>${[x.id, tpl[x.template]?.name[lang(p)] ?? x.template, x.node ? nodeName(x.node) : te(h, "setup.heating.no_node")].join(" · ")}</small></span
             >
-            ${errors(k) ? html`<span class="badge" title=${te(h, "setup.sites.errors", { n: errors(k) })}>${errors(k)}</span>` : nothing}
+            ${issueBadge(p, own.filter((x) => x.path.startsWith(`heating_systems[${k}]`)))}
           </button>
         </div>`,
       )}

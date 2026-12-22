@@ -1,10 +1,10 @@
-// Lageplan-Bild mit Punkten: signiert laden, zoomen, verschieben, antippen. Gemeinsam für die Karte und die Einrichtung
+// Lageplan-Bild mit Punkten: laden, zoomen, verschieben, antippen. Gemeinsam für die Karte und die Einrichtung
 // (`editable`: Antippen des Bilds und Ziehen der Punkte). Das Element meldet nur, was passiert ist; Schalten und Ändern macht der Aufrufer.
 import { LitElement, css, html, nothing, type PropertyValues } from "lit";
 import { classMap } from "lit/directives/class-map.js";
-import { IMAGE_URL, signPath, type Plan, type PlanMarker } from "../../shared/ws.ts";
+import { fetchImage, type Plan, type PlanMarker } from "../../shared/ws.ts";
 import type { Hass } from "../model.ts";
-import { HOME, isPlaced, markerIcon, MAX_ZOOM, pan, percent, pinch, SIGN_SECONDS, signedPath, tapToggles, tone, toPercent, wheelFactor, zoomAt, type Point, type View } from "./model.ts";
+import { BlobImage, HOME, isPlaced, markerIcon, MAX_ZOOM, pan, percent, pinch, tapToggles, tone, toPercent, wheelFactor, zoomAt, type Point, type View } from "./model.ts";
 import { tp } from "./texts.ts";
 
 /** `plan-marker`: Punkt angetippt bzw. lange gedrückt (`hold`, auch Rechtsklick und Kontextmenü-Taste). */
@@ -46,7 +46,11 @@ export class PlanView extends LitElement {
 
   #view: View = HOME;
   #image?: string | null;
-  #retried = false;
+  #blob = new BlobImage((src, error) => {
+    this.src = src;
+    this.failed = error !== undefined;
+    if (error) console.error(error);
+  });
   /** Finger bzw. Maus auf dem Bild, in Anteilen des Rahmens */
   #pointers = new Map<number, Point>();
   #start: Point = { x: 0, y: 0 };
@@ -65,10 +69,16 @@ export class PlanView extends LitElement {
     this.zoom = 1;
   }
 
+  connectedCallback(): void {
+    super.connectedCallback();
+    if (this.#image) this.#load(this.#image); // HA hängt Views um: beim Entfernen wurde das Bild freigegeben
+  }
+
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#pointers.clear();
     this.#release();
+    this.#blob.clear();
   }
 
   /** Während einer Geste nicht neu zeichnen; bei neuem hass nur, wenn sich ein Punkt des Plans geändert hat. */
@@ -85,36 +95,24 @@ export class PlanView extends LitElement {
     const image = this.plan?.image;
     if (!this.hass || !this.plan || image === this.#image) return;
     this.#image = image;
-    this.#retried = false;
     this.natural = undefined;
     this.#view = HOME;
-    if (image) void this.#load(image);
+    if (image) this.#load(image);
+    else this.#blob.clear();
   }
 
   updated(): void {
     this.#apply();
   }
 
-  async #load(image: string, fresh = false): Promise<void> {
-    const hass = this.hass!;
-    this.src = undefined;
-    this.failed = false;
-    try {
-      const path = await signedPath(localStorage, hass.user?.id ?? "", image, () => signPath(hass, `${IMAGE_URL}/${image}`, SIGN_SECONDS), fresh);
-      if (image === this.#image) this.src = (hass as Hass & { hassUrl?: (path: string) => string }).hassUrl?.(path) ?? path;
-    } catch (err) {
-      console.error(err);
-      if (image === this.#image) this.failed = true;
-    }
+  /** Ausgehängt nicht laden: das holt connectedCallback nach. */
+  #load(image: string): void {
+    if (this.isConnected) void this.#blob.load((signal) => fetchImage(this.hass!, image, signal));
   }
 
-  /** Unterschrift abgelaufen oder von HA verworfen (Neustart, abgemeldet): einmal neu signieren. */
-  #imageError = () => {
-    if (this.#retried || !this.#image) this.failed = true;
-    else {
-      this.#retried = true;
-      void this.#load(this.#image, true);
-    }
+  /** Datei ist kein lesbares Bild; Ereignisse eines schon ersetzten Bilds zählen nicht. */
+  #imageError = (e: Event) => {
+    if ((e.target as HTMLImageElement).src === this.src) this.failed = true;
   };
 
   #imageLoad = (e: Event) => {
@@ -155,9 +153,18 @@ export class PlanView extends LitElement {
       return;
     }
     const p = this.#point(e);
+    if (e.isPrimary && this.#pointers.size) {
+      this.#pointers.clear(); // erster Finger einer neuen Geste: das Loslassen der vorigen kam nie an
+      this.#release();
+    }
     clearTimeout(this.#timer);
     if (this.#pointers.size) {
-      this.#moved = true; // zweiter Finger: kein Antippen mehr
+      this.#moved = true; // zweiter Finger: kein Antippen mehr, und Zoomen statt Ziehen
+      if (this.#drag) {
+        const { x, y } = this.plan!.markers[this.#drag.index];
+        Object.assign(this.#drag.el.style, { left: `${x}%`, top: `${y}%` });
+        this.#drag = undefined;
+      }
     } else {
       this.#start = p;
       this.#moved = this.#held = false;

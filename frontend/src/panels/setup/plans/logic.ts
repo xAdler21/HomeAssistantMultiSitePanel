@@ -34,6 +34,8 @@ export function findEntities<T extends { id: string; name: string }>(items: read
 
 export interface StoredPlansDraft {
   draft: PlansConfig;
+  /** gespeicherter Stand, von dem der Entwurf ausgeht */
+  base: PlansConfig;
   at: number;
 }
 
@@ -53,7 +55,7 @@ export function readPlansDraft(storage: Pick<Storage, "getItem">, userId: string
 export function writePlansDraft(storage: Pick<Storage, "setItem" | "removeItem">, userId: string, draft: PlansConfig, saved: PlansConfig, now = Date.now()): void {
   try {
     if (same(draft, saved)) storage.removeItem(plansDraftKey(userId));
-    else storage.setItem(plansDraftKey(userId), JSON.stringify({ draft, at: now }));
+    else storage.setItem(plansDraftKey(userId), JSON.stringify({ draft, base: saved, at: now }));
   } catch {
     // Speicher voll oder gesperrt: der Entwurf bleibt nur bis zum Neuladen erhalten
   }

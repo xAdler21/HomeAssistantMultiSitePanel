@@ -91,7 +91,7 @@ test("Entwurf im Speicher je Benutzer", () => {
   const saved = cfg();
   const draft = removeNode(saved, 0);
   writeEnergyDraft(storage, "u1", draft, saved, 42);
-  assert.deepEqual(readEnergyDraft(storage, "u1"), { draft, at: 42 });
+  assert.deepEqual(readEnergyDraft(storage, "u1"), { draft, base: saved, at: 42 });
   assert.equal(readEnergyDraft(storage, "u2"), null);
   writeEnergyDraft(storage, "u1", structuredClone(saved), saved);
   assert.equal(data.has(energyDraftKey("u1")), false, "gleich dem gespeicherten Stand: entfernt");

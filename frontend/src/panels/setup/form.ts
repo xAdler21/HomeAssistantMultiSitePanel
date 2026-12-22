@@ -20,6 +20,13 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement).value;
 
 export const messages = (issues: readonly Issue[]) => issues.map((i) => html`<span class="msg ${i.level}">${i.message}</span>`);
 
+/** Marke in einer Liste: Zahl der Fehler, ohne Fehler die der Warnungen. */
+export function issueBadge(p: SetupPanel, issues: readonly Issue[]) {
+  const errors = issues.filter((i) => i.level === "error").length;
+  const n = errors || issues.length;
+  return n ? html`<span class="badge ${errors ? "" : "warning"}" title=${tx(p.hass, errors ? "setup.sites.errors" : "setup.sites.warnings", { n })}>${n}</span>` : nothing;
+}
+
 const invalid = (issues: readonly Issue[]) => (issues.some((i) => i.level === "error") ? "invalid" : "");
 
 /** Einzelnes Eingabefeld mit Beschriftung, Hilfe und den Hinweisen der Prüfung für `path`. */

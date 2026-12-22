@@ -142,6 +142,8 @@ export function sensorMatches(entityId: string, state: Pick<HassEntityState, "at
 
 export interface StoredEnergyDraft {
   draft: EnergyConfig;
+  /** gespeicherter Stand, von dem der Entwurf ausgeht */
+  base: EnergyConfig;
   at: number;
 }
 
@@ -161,7 +163,7 @@ export function readEnergyDraft(storage: Pick<Storage, "getItem">, userId: strin
 export function writeEnergyDraft(storage: Pick<Storage, "setItem" | "removeItem">, userId: string, draft: EnergyConfig, saved: EnergyConfig, now = Date.now()): void {
   try {
     if (same(draft, saved)) storage.removeItem(energyDraftKey(userId));
-    else storage.setItem(energyDraftKey(userId), JSON.stringify({ draft, at: now }));
+    else storage.setItem(energyDraftKey(userId), JSON.stringify({ draft, base: saved, at: now }));
   } catch {
     // Speicher voll oder gesperrt: der Entwurf bleibt nur bis zum Neuladen erhalten
   }

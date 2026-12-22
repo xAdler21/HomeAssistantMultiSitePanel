@@ -1,5 +1,6 @@
 // Editor der Lageplan-Karte (Auswahl des Plans) und Startwert der Kartenauswahl.
 import { LitElement, css, html, nothing } from "lit";
+import { live } from "lit/directives/live.js";
 import type { ConfigPayload, HomeAssistant } from "../../shared/types.ts";
 import type { Plan } from "../../shared/ws.ts";
 import { fetchConfig, watchConfig } from "../config.ts";
@@ -49,8 +50,8 @@ class PlanCardEditor extends LitElement {
     if (value && !options.some(([id]) => id === value)) options.unshift([value, value]);
     return html`<label>${tp(hass, "plan.editor.plan")}
       <select @change=${(e: Event) => this.#set((e.target as HTMLSelectElement).value)}>
-        ${value ? nothing : html`<option value="" selected></option>`}
-        ${options.map(([id, name]) => html`<option value=${id} ?selected=${id === value}>${name}</option>`)}
+        ${value ? nothing : html`<option value="" .selected=${live(true)}></option>`}
+        ${options.map(([id, name]) => html`<option value=${id} .selected=${live(id === value)}>${name}</option>`)}
       </select>
     </label>`;
   }

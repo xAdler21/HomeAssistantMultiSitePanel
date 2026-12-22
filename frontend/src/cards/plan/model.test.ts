@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
 import type { HassEntityState } from "../../shared/types.ts";
-import { HOME, MAX_ZOOM, markerIcon, pan, pinch, signedPath, SIGN_SECONDS, tapToggles, tone, toPercent, wheelFactor, zoomAt } from "./model.ts";
+import { BlobImage, HOME, MAX_ZOOM, markerIcon, pan, pinch, tapToggles, tone, toPercent, wheelFactor, zoomAt } from "./model.ts";
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
 
@@ -67,20 +68,28 @@ test("Icon: Punkt vor Register vor Attribut vor Domain", () => {
   assert.equal(markerIcon({ entity_id: "foo.bar", icon: null }, undefined), "mdi:map-marker");
 });
 
-test("Signierte Pfade: merken, abgelaufen oder fehlgeschlagen neu signieren", async () => {
-  const memory = new Map<string, string>();
-  const storage = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => void memory.set(k, v) };
-  let n = 0;
-  const sign = async () => `/bild?authSig=${++n}`;
-  const get = (fresh = false, now = 1000, user = "u") => signedPath(storage, user, "plan-1.png", sign, fresh, now);
-  assert.deepEqual(await Promise.all([get(), get()]), ["/bild?authSig=1", "/bild?authSig=1"], "gleichzeitig nur einmal");
-  assert.equal(await get(), "/bild?authSig=1");
-  assert.equal(await get(true), "/bild?authSig=2", "nach einem Ladefehler");
-  assert.equal(await get(), "/bild?authSig=2");
-  assert.equal(await get(false, 1000 + SIGN_SECONDS * 1000), "/bild?authSig=3", "abgelaufen");
-  assert.equal(await get(false, 1000, "anderer"), "/bild?authSig=4", "je Benutzer");
-  memory.set("multisite-image:u:plan-1.png", "{kaputt");
-  assert.equal(await get(), "/bild?authSig=5");
-  await assert.rejects(signedPath(storage, "u", "weg.png", () => Promise.reject(new Error("offline"))));
-  assert.equal(await signedPath(storage, "u", "weg.png", sign), "/bild?authSig=6", "Fehler wird nicht gemerkt");
+test("Bild: freigeben beim Wechsel, späte Antworten verfallen, Fehler melden", async () => {
+  const shown: { url?: string; error?: unknown }[] = [];
+  const last = () => shown.at(-1)!;
+  const image = new BlobImage((url, error) => shown.push({ url, error }));
+  await image.load(async () => new Blob(["a"]));
+  const first = last().url!;
+  assert.ok(resolveObjectURL(first));
+
+  let late!: (blob: Blob) => void;
+  let signal!: AbortSignal;
+  const old = image.load((s) => ((signal = s), new Promise((resolve) => (late = resolve))));
+  assert.equal(last().url, undefined, "altes Bild weg, solange das neue lädt");
+  assert.equal(resolveObjectURL(first), undefined, "freigegeben");
+  await image.load(async () => new Blob(["c"]));
+  const current = last().url;
+  assert.equal(signal.aborted, true);
+  late(new Blob(["b"]));
+  await old;
+  assert.equal(last().url, current, "späte Antwort zählt nicht");
+
+  image.clear();
+  assert.deepEqual([last().url, resolveObjectURL(current!)], [undefined, undefined]);
+  await image.load(() => Promise.reject(new Error("HTTP 404")));
+  assert.match(String(last().error), /404/);
 });

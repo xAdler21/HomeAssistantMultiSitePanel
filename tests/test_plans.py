@@ -12,7 +12,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
-from custom_components.multisite_panel.const import DOMAIN, STORE_PLANS
+from custom_components.multisite_panel.const import DOMAIN, STORE_PLANS, STORE_V04
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
 UPLOAD = "/api/multisite_panel/image"
@@ -112,8 +112,8 @@ async def test_plans_save_and_cleanup(
     entry = await _setup(hass)
     used = _image(hass, "plan-00000000000000aa.png", age_hours=48)
     site_image = _image(hass, "plan-00000000000000bb.jpg", age_hours=48)
-    old_unused = _image(hass, "plan-00000000000000cc.webp", age_hours=48)
-    fresh_unused = _image(hass, "plan-00000000000000dd.png")
+    old_unused = _image(hass, "plan-00000000000000cc.webp", age_hours=31 * 24)
+    fresh_unused = _image(hass, "plan-00000000000000dd.png", age_hours=29 * 24)
     other = _image(hass, "notiz.png", age_hours=48)
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
@@ -162,6 +162,29 @@ async def test_plans_save_and_cleanup(
     assert not result["success"]
     assert result["error"]["code"] == "invalid"
     assert entry.runtime_data.plans == saved
+
+
+async def test_removed_image_is_kept_for_undo(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_storage: dict[str, Any]
+) -> None:
+    """Die Frist läuft ab dem Entfernen, nicht ab dem Hochladen; Bilder der 0.4-Sicherung bleiben immer."""
+    hass_storage[f"{DOMAIN}.sites"] = {"version": 1, "key": f"{DOMAIN}.sites", "data": {"sites": []}}
+    backup = {"config": {"plaene": [{"id": "alt", "bild": "plan-00000000000000ee.jpg"}, None]}}
+    hass_storage[STORE_V04] = {"version": 1, "minor_version": 1, "key": STORE_V04, "data": backup}
+    await _setup(hass)
+    image = _image(hass, "plan-00000000000000aa.png", age_hours=365 * 24)
+    v04 = _image(hass, "plan-00000000000000ee.jpg", age_hours=365 * 24)
+    client = await hass_ws_client(hass)
+
+    async def save(plans: list[Any]) -> None:
+        await client.send_json_auto_id({"type": "multisite_panel/plans/save", "config": {"plans": plans}})
+        assert (await client.receive_json())["success"]
+
+    await save([{"name": "Hof", "image": image.name}])
+    await save([])
+    assert image.exists() and v04.exists()
+    await save([])  # auch die nächste Speicherung löscht es noch nicht
+    assert image.exists()
 
 
 async def test_plans_save_requires_admin(
@@ -223,9 +246,18 @@ async def test_old_store_content_is_translated(hass: HomeAssistant, hass_storage
             "punkte": [{"entity": "light.hof", "x": 48.5, "y": 61.2}],
         }
     ]
-    hass_storage[STORE_PLANS] = {"version": 1, "key": STORE_PLANS, "data": {"plans": old}}
+    new = {
+        "id": "neu",
+        "name": "Neu",
+        "site": "birkenweg",
+        "image": "plan-0123456789abcdee.jpg",
+        "markers": [],
+    }
+    hass_storage[STORE_PLANS] = {"version": 1, "key": STORE_PLANS, "data": {"plans": [*old, new]}}
     entry = await _setup(hass)
-    assert entry.runtime_data.plans == [
+    kept, *translated = entry.runtime_data.plans  # Einträge im neuen Format bleiben unverändert
+    assert kept == {**new, "floor": None, "width": None, "height": None}
+    assert translated == [
         {
             "id": "areal",
             "name": "Areal",

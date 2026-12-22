@@ -9,7 +9,7 @@ export interface EnergyCardConfig {
   type: string;
   medium?: string;
   site?: string;
-  /** shortcut: wird gespeichert, aber noch nicht ausgewertet (der Filter des Kerns kennt nur medium/site) */
+  /** Startknoten: nur sein Teilbaum (nur die Flusskarte, nur per YAML) */
   root?: string;
   system?: string;
   [extra: string]: unknown;

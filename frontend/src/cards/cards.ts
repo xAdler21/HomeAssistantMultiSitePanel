@@ -1,5 +1,6 @@
 // Inhalt der Karten multisite-site-card und multisite-floor-card und ihr Editor; lazy geladen von shell.ts.
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 import { loadCore } from "../shared/core.ts";
 import { t } from "../shared/i18n.ts";
 import type { ConfigPayload, HomeAssistant } from "../shared/types.ts";
@@ -218,8 +219,8 @@ class CardEditor extends Base {
     if (value && !options.some(([id]) => id === value)) options = [[value, value], ...options];
     return html`<label>${td(this.hass, label)}
       <select @change=${(e: Event) => this.#set(key, (e.target as HTMLSelectElement).value)}>
-        ${value ? nothing : html`<option value="" selected></option>`}
-        ${options.map(([id, name]) => html`<option value=${id} ?selected=${id === value}>${name}</option>`)}
+        ${value ? nothing : html`<option value="" .selected=${live(true)}></option>`}
+        ${options.map(([id, name]) => html`<option value=${id} .selected=${live(id === value)}>${name}</option>`)}
       </select>
     </label>`;
   }

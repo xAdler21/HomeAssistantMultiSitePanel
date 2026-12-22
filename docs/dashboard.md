@@ -31,7 +31,7 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
 | `orte` | alle `multisite-site-card` |
 | `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich (`extra_areas`: ohne die Bereiche der eigenen Etagen) einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
 | `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |
-| Lagepläne | Sektion „Lageplan“ (`multisite-plan-card` je Plan) am Ende des Standort-Views, bei `floor` einer Etage des Standorts (Modus `floors`) am Ende von deren Subview; ohne Entwürfe und ohne Pläne ohne Standort |
+| Lagepläne | Sektion „Lageplan“ (`multisite-plan-card` je Plan) am Ende des Standort-Views, bei `floor` einer Etage des Standorts (Modus `floors`) am Ende von deren Subview; ohne Entwürfe, Pläne ohne Bild und Pläne ohne Standort |
 | `strom` | nur wenn `energy` Knoten mit `medium: electricity` hat: Flusskarte, Bilanzkarte, Verläufe |
 | `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe |
 
@@ -229,13 +229,14 @@ mit den Texten 3,6 KB (zusammen 2,3 KB gzip); Lit 15 KB, Karten 10 KB, Strategie
 **Energie- und Heizungskarten** (`src/cards/energy-flow`, `energy-balance`, `heating`): Hüllen wie oben
 (`LazyEnergyCard`), im sections-View volle Breite (`columns: 12`, `min_columns: 6`) und Höhe nach Inhalt, `getCardSize` 6
 (Heizung 8), Einträge in `window.customCards`. Fehlt die Pflichtoption, wirft `setConfig` und HA zeigt eine
-Fehlerkarte. Ein unbekannter Standort oder eine unbekannte Anlage ergibt eine Meldung in der Karte.
+Fehlerkarte. Ein unbekannter Standort, ein unbekannter Startknoten oder eine
+unbekannte Anlage ergibt eine Meldung in der Karte.
 
 | Karte | Option | Bedeutung |
 |---|---|---|
 | `multisite-energy-flow-card` | `medium` (Pflicht) | `electricity`, `heat`, `gas`, `oil`, `wood` oder `water` |
 | | `site` | Standort-ID: nur dessen Teil des Bilds (Filter, architektur.md 2.2); Standard alle |
-| | `root` | Knoten-ID: nur der Teilbaum ab diesem Knoten (Filter `root`); nur per YAML. Der Kern kann es, die Karte reicht es noch nicht durch und zeigt so lange einen Hinweis |
+| | `root` | Knoten-ID: nur der Teilbaum ab diesem Knoten (Filter `root`); nur per YAML |
 | `multisite-energy-balance-card` | `medium` (Pflicht) | wie oben |
 | | `site` | Standort-ID, Standard alle |
 | `multisite-heating-card` | `system` (Pflicht) | ID einer Anlage aus `energy.heating_systems` |

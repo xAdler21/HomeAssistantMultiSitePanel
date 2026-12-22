@@ -369,6 +369,11 @@ fn plan_cards() {
         {"id": "ohne", "name": "Ohne Standort"},
         {"id": "weg", "name": "Weg", "site": "weg"}
     ]);
+    for plan in inp["plans"].as_array_mut().unwrap() {
+        plan["image"] = json!("plan-0123456789abcdef.jpg");
+    }
+    let no_image = json!({"id": "leer", "name": "Leer", "site": "firma"});
+    inp["plans"].as_array_mut().unwrap().push(no_image);
     let out = generate(&inp);
     let last = |path: &str| cards(view(&out, path)).pop().unwrap();
     let plan_section = vec!["heading:Lageplan", "custom:multisite-plan-card"];
@@ -394,9 +399,9 @@ fn plan_cards() {
     assert_ne!(last("firma-werkstatt"), plan_section);
     assert_eq!(last("linden"), plan_section);
     assert_eq!(last("gartenhaus"), plan_section);
-    // Entwürfe, Pläne ohne oder mit unbekanntem Standort erscheinen nicht
+    // Entwürfe, Pläne ohne Bild, ohne oder mit unbekanntem Standort erscheinen nicht
     let text = out.to_string();
-    for id in ["alt", "ohne", "weg"] {
+    for id in ["alt", "ohne", "weg", "leer"] {
         assert!(!text.contains(&format!("\"plan\":\"{id}\"")), "{id}");
     }
     assert_eq!(text.matches("multisite-plan-card").count(), 4);

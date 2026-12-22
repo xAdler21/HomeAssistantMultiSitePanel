@@ -9,7 +9,6 @@
 | `frontend/` | Karten, Dashboard-Strategie und Panels (TypeScript + Lit, Automaton-Leinwand mit React Flow) |
 | `tests/` | pytest für die Integration |
 | `docs/` | Plan, Architektur, Doku |
-| `legacy/` | Version 0.4 als Referenz, wird vor 1.0 gelöscht |
 
 ## Einmalig einrichten (Windows)
 

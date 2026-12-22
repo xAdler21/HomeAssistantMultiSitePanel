@@ -42,7 +42,7 @@ test("Entwurf im Speicher je Benutzer", () => {
   const saved = { sites: [], general: { domains: ["light"] } } as unknown as SitesConfig;
   const draft = { general: { domains: ["light", "switch"] }, sites: [] } as unknown as SitesConfig;
   writeDraft(storage, "u1", draft, saved, 42);
-  assert.deepEqual(readDraft(storage, "u1"), { draft, at: 42 });
+  assert.deepEqual(readDraft(storage, "u1"), { draft, base: saved, at: 42 });
   assert.equal(readDraft(storage, "u2"), null);
   writeDraft(storage, "u1", { ...saved }, saved);
   assert.equal(data.has(draftKey("u1")), false, "gleich dem gespeicherten Stand: Entwurf entfernt");
@@ -122,5 +122,7 @@ test("Ziel eines Diagnose-Hinweises", () => {
   assert.deepEqual(diagnoseTarget("energy"), { section: "energy" });
   assert.deepEqual(diagnoseTarget("automaton.flur.nodes[1]"), { section: "automaton" });
   assert.equal(diagnoseTarget(""), null);
-  assert.equal(diagnoseTarget("plans"), null);
+  assert.deepEqual(diagnoseTarget("plans.plans[1].markers[0].entity_id"), { section: "plans" });
+  assert.deepEqual(diagnoseTarget("plans"), { section: "plans" });
+  assert.equal(diagnoseTarget("fremd.x"), null);
 });

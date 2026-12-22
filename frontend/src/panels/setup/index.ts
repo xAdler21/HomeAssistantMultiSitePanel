@@ -3,7 +3,7 @@
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { loadCore } from "../../shared/core.ts";
 import type { ConfigPayload, HomeAssistant, Issue, SitesConfig } from "../../shared/types.ts";
-import { apiError, saveSites, subscribeConfig } from "../../shared/ws.ts";
+import { apiError, saveSites, subscribeConfig, subscribeLabels } from "../../shared/ws.ts";
 import { assignState, renderAssign } from "./assign.ts";
 import { diagnoseState, loadDiagnose, renderDiagnose } from "./diagnose.ts";
 import { energySection } from "./energy/index.ts";
@@ -39,6 +39,8 @@ export interface Resolved {
 export interface SectionDraft {
   dirty(p: SetupPanel): boolean;
   hasErrors(p: SetupPanel): boolean;
+  /** Speichern läuft: Knopf ausgegraut */
+  saving(p: SetupPanel): boolean;
   canUndo(p: SetupPanel): boolean;
   canRedo(p: SetupPanel): boolean;
   undo(p: SetupPanel): void;
@@ -130,7 +132,7 @@ export class SetupPanel extends LitElement {
   private byField = new Map<string, Issue[]>();
   private generation = 0;
   private started = false;
-  private unsub?: () => void;
+  private unsubs: (() => void)[] = [];
   private noteTimer?: ReturnType<typeof setTimeout>;
   private resolveMemo?: { deps: unknown[]; value: Record<string, Resolved> };
 
@@ -186,8 +188,7 @@ export class SetupPanel extends LitElement {
     window.removeEventListener("keydown", this.onKey);
     this.generation++;
     this.started = false;
-    this.unsub?.();
-    this.unsub = undefined;
+    this.unsubs.splice(0).forEach((unsub) => unsub());
   }
 
   protected willUpdate(changed: PropertyValues<this>): void {
@@ -208,19 +209,26 @@ export class SetupPanel extends LitElement {
     try {
       this.core ??= await loadCore();
       this.defaults ??= JSON.parse(this.core.sites_normalize(JSON.stringify({ sites: [{ id: "x", name: "x" }] }))) as SitesConfig;
+      const unsubLabels = await subscribeLabels(this.hass, this.refreshLabels);
+      if (generation !== this.generation) return unsubLabels(); // inzwischen getrennt oder neu verbunden
+      this.unsubs.push(unsubLabels);
       const unsub = await subscribeConfig(this.hass, (payload) => {
+        this.refreshLabels(); // auch nach einer Neuverbindung: dabei verpasste Label-Ereignisse kommen nicht nach
         this.received(payload.sites);
         for (const received of new Set(Object.values(SECTIONS).map((m: SectionModule) => m.received))) received?.(this, payload);
       });
-      if (generation !== this.generation) return unsub(); // inzwischen getrennt oder neu verbunden
-      this.unsub = unsub;
+      if (generation !== this.generation) return unsub();
+      this.unsubs.push(unsub);
       this.failed = undefined;
     } catch (err) {
       this.failed = apiError(err).message;
       return;
     }
-    await Promise.all([this.loadLabels(), this.loadUsers()]).catch((err: unknown) => this.toast(tx(this.hass, "setup.load_failed", { message: apiError(err).message }), true));
+    await this.loadUsers().catch(this.loadFailed);
   }
+
+  private loadFailed = (err: unknown) => this.toast(tx(this.hass, "setup.load_failed", { message: apiError(err).message }), true);
+  private refreshLabels = () => void this.loadLabels().catch(this.loadFailed);
 
   private received(config: SitesConfig): void {
     const old = this.saved;
@@ -251,11 +259,10 @@ export class SetupPanel extends LitElement {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Prüfung wie beim Speichern (Rust-Kern); Fehler ohne Hinweisliste werden ein allgemeiner Hinweis. */
+  /** Prüfung wie beim Speichern (Rust-Kern), dazu die Warnungen; Fehler ohne Hinweisliste werden ein allgemeiner Hinweis. */
   private check(config: SitesConfig): Issue[] {
     try {
-      this.core!.sites_normalize(JSON.stringify(config));
-      return [];
+      return (JSON.parse(this.core!.sites_check(JSON.stringify(config))) as { issues: Issue[] }).issues;
     } catch (err) {
       const e = apiError(err);
       return e.issues.length ? e.issues : [{ level: "error", code: e.code, path: "", message: e.message }];
@@ -316,7 +323,10 @@ export class SetupPanel extends LitElement {
   }
 
   private answerRestore(restore: boolean): void {
-    if (restore && this.restore && this.hist) this.hist = record(this.hist, this.restore.draft);
+    if (restore && this.restore && this.hist) {
+      this.hist = record(this.hist, this.restore.draft);
+      this.external = !same(this.restore.base, this.saved); // inzwischen anderswo gespeichert
+    }
     // ersetzt den alten Entwurf durch den jetzigen Stand (ohne Änderung: entfernt)
     else if (this.saved && this.hist) writeDraft(localStorage, this.userId, this.hist.present, this.saved);
     this.restore = undefined;
@@ -331,6 +341,7 @@ export class SetupPanel extends LitElement {
   private sitesDraft: SectionDraft = {
     dirty: () => this.dirty,
     hasErrors: () => this.hasErrors,
+    saving: () => this.saving,
     canUndo: () => !!this.hist?.past.length,
     canRedo: () => !!this.hist?.future.length,
     undo: () => this.undo(),
@@ -411,7 +422,7 @@ export class SetupPanel extends LitElement {
         <span class="grow"></span>
         ${iconButton("mdi:undo", tx(h, "common.undo"), () => d.undo(this), !d.canUndo(this))}
         ${iconButton("mdi:redo", tx(h, "common.redo"), () => d.redo(this), !d.canRedo(this))}
-        <button class="btn primary" ?disabled=${!dirty || this.saving || hasErrors} @click=${() => d.save(this)}>${tx(h, "common.save")}</button>
+        <button class="btn primary" ?disabled=${!dirty || d.saving(this) || hasErrors} @click=${() => d.save(this)}>${tx(h, "common.save")}</button>
       </header>
       ${this.restore
         ? banner(

@@ -8,7 +8,7 @@ import type { MarkerEvent, MoveEvent, PlaceEvent } from "../../../cards/plan/vie
 import type { Issue } from "../../../shared/types.ts";
 import { apiError, uploadImage, type Plan, type PlanMarker, type PlansConfig } from "../../../shared/ws.ts";
 import { adoptStyles, checkbox, fieldAt } from "../energy/ui.ts";
-import { createRow, messages, select, textInput, type Option } from "../form.ts";
+import { createRow, issueBadge, messages, select, textInput, type Option } from "../form.ts";
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { entityName, suggestId } from "../logic.ts";
 import { findEntities, groupBySite, newPlan, patchMarker, patchPlan, planIssue } from "./logic.ts";
@@ -16,7 +16,7 @@ import { banners, edit, issues, plansDraft, ps, received } from "./state.ts";
 import { tl, type PlansKey } from "./texts.ts";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const IMAGE_MAX = 40 * 1024 * 1024;
+const MB = 1024 * 1024;
 const RESULTS = 20;
 
 const unnamed = (p: SetupPanel, plan: Plan) => plan.name || tl(p.hass, "setup.sites.unnamed");
@@ -49,7 +49,6 @@ function choose(p: SetupPanel, i: number): void {
 function planList(p: SetupPanel, cfg: PlansConfig, own: Issue[], i: number) {
   const h = p.hass;
   const sites = p.draft.sites;
-  const errors = (k: number) => own.filter((x) => x.level === "error" && planIssue(cfg, x)?.plan === k).length;
   const add = (name: string) => {
     const site = cfg.plans[i]?.site ?? sites[0]?.id ?? null;
     edit(p, { ...cfg, plans: [...cfg.plans, newPlan(suggestId(name, cfg.plans.map((x) => x.id)), name, site)] });
@@ -74,7 +73,7 @@ function planList(p: SetupPanel, cfg: PlansConfig, own: Issue[], i: number) {
               <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => choose(p, k)}>
                 <ha-icon icon="mdi:map-outline"></ha-icon>
                 <span class="grow">${unnamed(p, cfg.plans[k])}<small>${info(cfg.plans[k])}</small></span>
-                ${errors(k) ? html`<span class="badge" title=${tl(h, "setup.sites.errors", { n: errors(k) })}>${errors(k)}</span>` : nothing}
+                ${issueBadge(p, own.filter((x) => planIssue(cfg, x)?.plan === k))}
               </button>
             </div>`,
           )}
@@ -181,15 +180,34 @@ function imageField(p: SetupPanel, plan: Plan, own: Issue[]) {
   </div>`;
 }
 
-/** Breite und Höhe wie angezeigt (EXIF-Drehung beachtet); Fehler, wenn der Browser die Datei nicht als Bild öffnet. */
-function imageSize(file: File): Promise<{ width: number; height: number }> {
+/** Bild samt Maßen wie angezeigt (EXIF-Drehung beachtet). Sehr große werden verkleinert, iPhones zeigen sie sonst nicht an. */
+async function prepareImage(file: File): Promise<{ blob: Blob; width: number; height: number }> {
   const url = URL.createObjectURL(file);
-  return new Promise<{ width: number; height: number }>((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-    img.onerror = () => reject({ code: "unreadable" });
-    img.src = url;
-  }).finally(() => URL.revokeObjectURL(url));
+  const img = new Image();
+  try {
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject({ code: "unreadable" });
+      img.src = url;
+    });
+    const { naturalWidth: w, naturalHeight: h } = img;
+    if (Math.max(w, h) <= 8192 && file.size <= 30 * MB) return { blob: file, width: w, height: h };
+    // in Stufen, weil iOS nur kleinere Canvas erlaubt
+    for (const max of [8192, 6144, 4096]) {
+      const k = Math.min(1, max / Math.max(w, h));
+      const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(w * k), height: Math.round(h * k) });
+      const g = canvas.getContext("2d");
+      if (!g) continue;
+      g.fillStyle = "#fff"; // JPEG kennt keine Transparenz
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+      if (blob && blob.size <= 40 * MB) return { blob, width: canvas.width, height: canvas.height };
+    }
+    throw { code: "too_large" };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 async function upload(p: SetupPanel, id: string, file: File): Promise<void> {
@@ -200,9 +218,8 @@ async function upload(p: SetupPanel, id: string, file: File): Promise<void> {
   p.requestUpdate();
   try {
     if (!IMAGE_TYPES.includes(file.type)) throw { code: "unsupported_type" };
-    if (file.size > IMAGE_MAX) throw { code: "too_large" };
-    const size = await imageSize(file);
-    const { file: image } = await uploadImage(h, file, (percent) => {
+    const { blob, ...size } = await prepareImage(file);
+    const { file: image } = await uploadImage(h, blob, (percent) => {
       s.upload = { id, percent };
       p.requestUpdate();
     });

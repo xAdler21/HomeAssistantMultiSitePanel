@@ -99,6 +99,7 @@ async function save(p: SetupPanel): Promise<void> {
   if (!s.hist || s.saving || !dirty(p)) return;
   if (hasErrors(p)) return p.toast(te(h, "setup.save_blocked"), true);
   s.saving = true;
+  p.requestUpdate();
   const sent = s.hist.present;
   try {
     const { config } = await saveEnergy(h, sent);
@@ -121,6 +122,7 @@ async function save(p: SetupPanel): Promise<void> {
 export const energyDraft: SectionDraft = {
   dirty,
   hasErrors,
+  saving: (p) => es(p).saving,
   canUndo: (p) => !!es(p).hist?.past.length,
   canRedo: (p) => !!es(p).hist?.future.length,
   undo: (p) => void (es(p).hist && set(p, undo(es(p).hist!))),
@@ -150,8 +152,10 @@ function answerRestore(p: SetupPanel, yes: boolean): void {
   const s = es(p);
   const stored = s.restore;
   s.restore = undefined;
-  if (yes && stored && s.hist) set(p, record(s.hist, stored.draft));
-  else persist(p); // ersetzt den alten Entwurf durch den jetzigen Stand (ohne Änderung: entfernt)
+  if (yes && stored && s.hist) {
+    set(p, record(s.hist, stored.draft));
+    s.external = !same(stored.base, s.saved); // inzwischen anderswo gespeichert
+  } else persist(p); // ersetzt den alten Entwurf durch den jetzigen Stand (ohne Änderung: entfernt)
   p.requestUpdate();
 }
 

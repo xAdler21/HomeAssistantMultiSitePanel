@@ -65,16 +65,28 @@ _V04_PLAN_KEYS = {"bild", "punkte", "standort", "breite", "hoehe"}
 
 def normalize_plans(core: ModuleType, plans: Any, sites: Any) -> list[Any]:
     """Lagepläne prüfen (Rust); Einträge im 0.4-Format vorher übersetzen. CoreError bei Fehlern."""
-    if isinstance(plans, list) and any(isinstance(p, dict) and _V04_PLAN_KEYS & p.keys() for p in plans):
+    old = (
+        [p for p in plans if isinstance(p, dict) and _V04_PLAN_KEYS & p.keys()]
+        if isinstance(plans, list)
+        else []
+    )
+    if old:
         # Die heutigen Standorte als 0.4-Standorte: `standort` behält damit seine ID
         standorte = sites.get("sites") if isinstance(sites, dict) else None
-        result = call(core.migrate_v04, {"plaene": plans, "standorte": standorte}, {})
+        result = call(core.migrate_v04, {"plaene": old, "standorte": standorte}, {})
         _LOGGER.info(
             "Lagepläne aus dem Format von 0.4 übersetzt: %s", [i["message"] for i in result["issues"]]
         )
-        plans = result["plans"]
+        plans = [p for p in plans if p not in old] + result["plans"]
     normalized: list[Any] = call(core.plans_normalize, {"plans": plans})["plans"]
     return normalized
+
+
+async def async_v04_images(hass: HomeAssistant) -> set[str]:
+    """Bilder der 0.4-Sicherung: bleiben liegen, solange sie da ist (zweiter Import, Rückweg zu 0.4)."""
+    old = await Store[dict[str, Any]](hass, 1, STORE_V04).async_load()
+    plans = (old.get("config") or {}).get("plaene") if old else None
+    return {str(p["bild"]) for p in plans or [] if isinstance(p, dict) and p.get("bild")}
 
 
 async def _async_import_v04(hass: HomeAssistant, core: ModuleType) -> dict[str, Any] | None:

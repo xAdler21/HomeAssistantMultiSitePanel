@@ -4,24 +4,11 @@ Macht Home Assistant brauchbar für **mehrere Standorte mit vielen Gebäuden**, 
 
 - **Zuhause-Dashboard** (für alle): Übersicht der Standorte → Etagen/Gebäude → Räume, erzeugt von der Dashboard-Strategie `custom:multisite` aus normalen Karten.
 - **Energie**: Strom und Wärme über alle Standorte, mit Live-Flussbild, Bilanzen pro Gebäude und Schema der Heizanlagen.
+- **Lagepläne**: Luftbild oder Grundriss mit Punkten zum Schalten.
 - **Automaton** (für Admins): Logik mit Blöcken und Leitungen wie die Logikgatter aus Scrap Mechanic, läuft direkt in Home Assistant.
-- **Einrichtung** (für Admins): Standorte, Räume zuordnen, Energie-Topologie, Heizanlagen, Import/Export, Diagnose.
+- **Einrichtung** (für Admins): Standorte, Räume zuordnen, Energie-Topologie, Heizanlagen, Lagepläne, Import/Export, Diagnose.
 
-> **Version 1.0 ist im Aufbau** (Branch `neubau`, Plan in [docs/NEUBAU-PLAN.md](docs/NEUBAU-PLAN.md)). Die bisherige Version 0.4 liegt als Tag `v0.4.0` und zum Nachschlagen in `legacy/`.
-
-## Stand
-
-| Phase | Inhalt | Stand |
-|---|---|---|
-| 0 | Neuaufstellung: Rust-Kern, Integration, Frontend, CI | fertig |
-| 1 | Kern: Stores, Websocket, Panels, Import aus 0.4 | fertig |
-| 2 | Standorte + Einrichtung | fertig |
-| 3 | Zuhause-Dashboard | fertig |
-| 4 | Automaton-Engine | fertig |
-| 5 | Automaton-Editor | fertig |
-| 6 | Energie Strom | in Arbeit |
-| 7 | Energie Wärme | in Arbeit |
-| 8 | Abschluss 1.0 | offen |
+Umstieg von Version 0.4: siehe [docs/umstieg.md](docs/umstieg.md). Die alte Version bleibt als Tag `v0.4.0` erhalten.
 
 ## Aufbau
 

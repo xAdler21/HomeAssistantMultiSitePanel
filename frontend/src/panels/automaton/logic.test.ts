@@ -5,7 +5,7 @@ import * as core from "../../wasm/pkg/msp_wasm.js";
 import type { Issue } from "../../shared/types.ts";
 import {
   applyLive, circuitId, connect, copy, cycleForce, entityRefs, forcedAt, fromLocalInput, groupCircuits, history, lastSwitch, localInput, paste,
-  readDrafts, record, redo, removeElements, scenario, setConfig, slug, stepIndex, symbol, undo, unknownEntities, visible, weekRows, writeDraft,
+  readDrafts, rebaseDraft, record, redo, removeElements, scenario, setConfig, slug, stepIndex, symbol, undo, unknownEntities, visible, weekRows, withEnabled, writeDraft,
   type BlockDef, type Circuit,
 } from "./logic.ts";
 import { TEMPLATES } from "./templates.ts";
@@ -94,6 +94,18 @@ test("Entwürfe im localStorage", () => {
   assert.deepEqual(readDrafts(storage), {});
   memory.set("msp-automaton-drafts", "kaputt");
   assert.deepEqual(readDrafts(storage), {});
+});
+
+test("Aktiv-Schalter außerhalb umgelegt: Entwurf und Verlauf drehen ihn nicht zurück", () => {
+  const saved = circuit(); // enabled: true
+  const edited = { ...saved, name: "Neu" };
+  const h = withEnabled(record(history(saved), edited), false);
+  assert.deepEqual([h.present.name, h.present.enabled, undo(h).present.enabled], ["Neu", false, false]);
+  // Entwurf im Browser: nur ein eigener, seither nicht überholter Schalter bleibt
+  const draft = { circuit: { ...edited, enabled: false }, at: 1, isNew: false, base: true };
+  assert.equal(rebaseDraft(draft, saved).enabled, false, "im Entwurf umgelegt");
+  assert.equal(rebaseDraft({ ...draft, circuit: edited }, { ...saved, enabled: false }).enabled, false, "seither außerhalb umgelegt");
+  assert.equal(rebaseDraft({ ...draft, base: undefined }, saved).enabled, true, "alter Entwurf ohne base");
 });
 
 test("Probelauf: Zwang frei → an → aus → frei, Szenario mit festen Zuständen", () => {

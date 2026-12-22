@@ -2,7 +2,7 @@
 import { html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
 import type { Site } from "../../shared/types.ts";
-import { createLabel, createRow, field, group, iconButton, labelOptions, messages, pickList, select, textInput, type PickItem } from "./form.ts";
+import { createLabel, createRow, field, group, iconButton, issueBadge, labelOptions, messages, pickList, select, textInput, type PickItem } from "./form.ts";
 import type { SetupPanel } from "./index.ts";
 import { siteIndex, suggestId } from "./logic.ts";
 import { tx } from "./texts.ts";
@@ -13,7 +13,6 @@ export function renderSites(p: SetupPanel) {
   const h = p.hass;
   const sites = p.draft.sites;
   const i = current(p);
-  const errors = (k: number) => p.issues.filter((x) => x.level === "error" && siteIndex(x.path) === k).length;
   const move = (k: number, d: number) => {
     const next = [...sites];
     [next[k], next[k + d]] = [next[k + d], next[k]];
@@ -36,7 +35,7 @@ export function renderSites(p: SetupPanel) {
             <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => ((p.site = k), (p.confirm = null))}>
               <ha-icon .icon=${s.icon || "mdi:home"}></ha-icon>
               <span class="grow">${s.name || tx(h, "setup.sites.unnamed")}<small>${s.id}${s.draft ? ` · ${tx(h, "setup.sites.draft_badge")}` : ""}</small></span>
-              ${errors(k) ? html`<span class="badge" title=${tx(h, "setup.sites.errors", { n: errors(k) })}>${errors(k)}</span>` : nothing}
+              ${issueBadge(p, p.issues.filter((x) => siteIndex(x.path) === k))}
             </button>
             ${iconButton("mdi:arrow-up", tx(h, "setup.up"), () => move(k, -1), k === 0)}
             ${iconButton("mdi:arrow-down", tx(h, "setup.down"), () => move(k, 1), k === sites.length - 1)}
@@ -58,6 +57,8 @@ function siteForm(p: SetupPanel, i: number) {
     p.edit({ ...p.draft, sites: p.draft.sites.map((s, k) => (k === i ? { ...s, ...patch } : s)) }, key);
   const others = p.draft.sites.filter((_, k) => k !== i);
   const otherIds = others.map((s) => s.id);
+  // Energie, Lagepläne und Schaltpläne verweisen auf die ID. Ein neuer Standort mit derselben ID bleibt änderbar.
+  const fixedId = !!p.saved?.sites.some((s) => s.id === site.id) && p.draft.sites.findIndex((s) => s.id === site.id) === i;
   const rename = (name: string) => {
     // ID folgt dem Namen, solange sie der Vorschlag ist und der Standort noch nicht gespeichert wurde (Adresse bleibt stabil)
     const auto = !p.saved?.sites.some((s) => s.id === site.id) && site.id === suggestId(site.name, otherIds);
@@ -110,7 +111,13 @@ function siteForm(p: SetupPanel, i: number) {
     ${messages(p.fieldIssues(path))}
     <div class="grid2">
       ${field(p, `${path}.name`, tx(h, "setup.sites.name"), textInput(site.name, rename))}
-      ${field(p, `${path}.id`, tx(h, "setup.sites.id"), textInput(site.id, (id) => set({ id }, `${path}.id`)), tx(h, "setup.sites.id_help"))}
+      ${field(
+        p,
+        `${path}.id`,
+        tx(h, "setup.sites.id"),
+        fixedId ? html`<input type="text" readonly .value=${live(site.id)} />` : textInput(site.id, (id) => set({ id }, `${path}.id`)),
+        tx(h, fixedId ? "setup.sites.id_fixed" : "setup.sites.id_help"),
+      )}
       ${field(
         p,
         `${path}.icon`,
@@ -139,7 +146,7 @@ function siteForm(p: SetupPanel, i: number) {
       ),
     )}
     ${direct
-      ? nothing
+      ? messages(p.fieldIssues(`${path}.floors`))
       : html`${group(p, `${path}.floors`, tx(h, "setup.sites.floors"), pickList(p, floors, site.floors, (v) => set({ floors: v })), tx(h, "setup.sites.floors_help"))}
         ${createRow(p, tx(h, "setup.sites.floor_new"), newFloor)}`}
     ${group(

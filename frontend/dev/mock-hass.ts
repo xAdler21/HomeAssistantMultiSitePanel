@@ -3,13 +3,13 @@
 // URL-Parameter: ?reset (Demodaten), ?user=gast (kein Admin), ?dark, ?lang=en.
 import type * as Core from "../src/wasm/pkg/msp_wasm.js";
 import type { ConfigPayload, EnergyConfig, HassEntityState, HomeAssistant, Issue, SitesConfig } from "../src/shared/types.ts";
-import { apiError, IMAGE_URL, type PlansConfig } from "../src/shared/ws.ts";
+import { apiError, type PlansConfig } from "../src/shared/ws.ts";
 import * as demo from "./demo-data.ts";
 import { stateText } from "./texts.ts";
 
 type Msg = Record<string, unknown>;
-type Circuit = Record<string, unknown> & { id: string; enabled?: boolean; nodes?: { id: string; type: string }[] };
-type Values = { enabled: boolean; nodes: Record<string, boolean>; edges: Record<string, boolean>; errors: unknown[] };
+type Circuit = Record<string, unknown> & { id: string; enabled?: boolean; nodes?: { id: string; type: string; config?: Record<string, unknown> }[] };
+type Values = { enabled: boolean; nodes: Record<string, boolean>; edges: Record<string, boolean>; errors?: unknown[] };
 type Listener = (event: unknown) => void;
 
 interface Store {
@@ -31,15 +31,17 @@ export type MockHass = HomeAssistant & {
   formatEntityName: (stateObj: HassEntityState, name?: unknown) => string;
   formatEntityState: (stateObj: HassEntityState, state?: string) => string;
   hassUrl: (path?: string) => string;
+  fetchWithAuth: (path: string, init?: RequestInit) => Promise<Response>;
   auth: { accessToken: string; expired: boolean; refreshAccessToken: () => Promise<void> };
 };
 
 const KEY = "msp-dev-store";
 const PREFIX = "multisite_panel/";
 const SITE_LABEL = "standort_";
+const SWITCH = "switch.automaton_";
 const ADMIN = new Set([
   ...["sites/save", "diagnose", "energy/save", "plans/save", "energy/ems_suggest", "automaton/list", "automaton/get", "automaton/save",
-    "automaton/delete", "automaton/subscribe", "export", "import"].map((c) => PREFIX + c),
+    "automaton/set_enabled", "automaton/delete", "automaton/subscribe", "export", "import"].map((c) => PREFIX + c),
   "config/entity_registry/update", "config/device_registry/update", "config/area_registry/create", "config/area_registry/update",
   "config/floor_registry/create", "config/label_registry/create", "config/auth/list",
 ]);
@@ -146,6 +148,10 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     publish(registryParts());
   };
 
+  // Ereignisbus (subscribe_events), hier nur label_registry_updated
+  const busListeners = new Map<string, Set<Listener>>();
+  const fire = (event_type: string) => busListeners.get(event_type)?.forEach((cb) => cb({ event_type, data: {} }));
+
   // --- Integration: Konfiguration
   const configListeners = new Set<Listener>();
   const payload = (): ConfigPayload => ({ sites: store.sites, energy: store.energy, plans: store.plans, version: core.version() });
@@ -172,6 +178,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     syncSiteLabels();
     configSaved();
     registryChanged();
+    fire("label_registry_updated");
     return store.sites;
   };
 
@@ -247,14 +254,20 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
   // shortcut: ohne Gedächtnis (Latch, laufende Timer starten bei jeder Berechnung neu); Engine nutzen, sobald das WASM sie exportiert
   const env = () => ({ time_zone: hass.config.time_zone, latitude: hass.config.latitude, longitude: hass.config.longitude, elevation: hass.config.elevation });
   const live = new Map<string, { listeners: Set<Listener>; values?: Values; log: unknown[] }>();
+  const liveEntry = (id: string) => {
+    if (!live.has(id)) live.set(id, { listeners: new Set(), log: [] });
+    return live.get(id)!;
+  };
   const findCircuit = (id: string) => store.circuits.find((c) => c.id === id);
+  const pressed = new Map<string, string>(); // Schaltplan → Taster, solange sein Impuls läuft
   const values = (c: Circuit | undefined): Values => {
-    if (!c) return { enabled: false, nodes: {}, edges: {}, errors: [] };
+    if (!c) return { enabled: false, nodes: {}, edges: {} };
     const ids = new Set(JSON.stringify(c.nodes ?? []).match(/"[a-z0-9_]+\.[a-z0-9_]+"/g)?.map((s) => s.slice(1, -1)));
     const scenarioStates = Object.fromEntries([...ids].filter((id) => states[id]).map((id) => [id, { state: states[id].state, attributes: states[id].attributes }]));
     const now = Date.now();
+    const press = pressed.get(c.id);
     try {
-      const steps = call<{ nodes: Record<string, boolean>; edges: Record<string, boolean> }[]>("automaton_simulate", c, { start: now, end: now, states: scenarioStates }, env());
+      const steps = call<{ nodes: Record<string, boolean>; edges: Record<string, boolean> }[]>("automaton_simulate", c, { start: now, end: now, states: scenarioStates, presses: press ? [{ t: now, node: press }] : [] }, env());
       const last = steps.at(-1);
       return { enabled: c.enabled !== false, nodes: last?.nodes ?? {}, edges: last?.edges ?? {}, errors: [] };
     } catch (err) {
@@ -262,19 +275,65 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       return { enabled: c.enabled !== false, nodes: {}, edges: {}, errors: [{ circuit: c.id, node: null, code, message }] };
     }
   };
-  function refreshAutomaton() {
-    for (const [id, entry] of live) {
-      if (!entry.listeners.size) continue;
-      const c = findCircuit(id);
-      const next = values(c);
-      if (JSON.stringify(next) === JSON.stringify(entry.values)) continue;
-      const changes = (c?.nodes ?? []).filter((n) => outputTypes.has(n.type) && entry.values?.nodes[n.id] !== undefined && entry.values.nodes[n.id] !== next.nodes[n.id]);
-      const log = changes.map((n) => ({ t: Date.now(), kind: "change", node: n.id, value: next.nodes[n.id] }));
-      entry.values = next;
-      entry.log.push(...log);
-      entry.listeners.forEach((cb) => cb(log.length ? { values: next, log } : { values: next }));
-    }
+  function refreshCircuit(id: string) {
+    const entry = liveEntry(id);
+    if (!entry.listeners.size) return;
+    const c = findCircuit(id);
+    const next = values(c);
+    if (JSON.stringify(next) === JSON.stringify(entry.values)) return;
+    const changes = (c?.nodes ?? []).filter((n) => outputTypes.has(n.type) && entry.values?.nodes[n.id] !== undefined && entry.values.nodes[n.id] !== next.nodes[n.id]);
+    const log = changes.map((n) => ({ t: Date.now(), kind: "change", node: n.id, value: next.nodes[n.id] }));
+    entry.values = next;
+    entry.log.push(...log);
+    entry.listeners.forEach((cb) => cb(log.length ? { values: next, log } : { values: next }));
   }
+  function refreshAutomaton() {
+    for (const id of live.keys()) refreshCircuit(id);
+  }
+
+  // Schalter je Schaltplan wie switch.py; liefert, ob sich das Register geändert hat
+  const switchId = (c: Circuit) => SWITCH + slug(c.id);
+  const syncSwitches = (): boolean => {
+    const r = store.registry;
+    const ids = store.circuits.map(switchId);
+    const known = r.entities.filter((e) => e.entity_id.startsWith(SWITCH)).map((e) => e.entity_id);
+    r.entities = r.entities.filter((e) => !known.includes(e.entity_id) || ids.includes(e.entity_id));
+    states = Object.fromEntries(Object.entries(states).filter(([id]) => !id.startsWith(SWITCH) || ids.includes(id)));
+    for (const c of store.circuits) {
+      const id = switchId(c);
+      const attributes = { friendly_name: c.name, icon: "mdi:gate-and" };
+      if (!known.includes(id)) {
+        r.entities.push({ entity_id: id, name: String(c.name), device_id: null, area_id: null, labels: [], hidden: false, disabled: false, entity_category: null, platform: "multisite_panel" });
+      }
+      states[id] ??= makeState(id, "", attributes);
+      setState(id, c.enabled === false ? "off" : "on", attributes);
+    }
+    return known.length !== ids.length || ids.some((id) => !known.includes(id));
+  };
+  const circuitsChanged = () => {
+    const registry = syncSwitches();
+    persist();
+    publish(registry ? { ...registryParts(), states } : { states });
+  };
+  const setEnabled = (id: string, enabled: boolean) => {
+    if (!findCircuit(id)) throw wsError("not_found", "Schaltplan nicht gefunden");
+    store.circuits = store.circuits.map((c) => (c.id === id ? { ...c, enabled } : c));
+    circuitsChanged(); // meldet zuerst die Werte, danach wie im Backend das Log
+    const log = [{ t: Date.now(), kind: "enabled", value: enabled }];
+    const entry = liveEntry(id);
+    entry.log.push(...log);
+    entry.listeners.forEach((cb) => cb({ log }));
+  };
+  const triggerButton = (id: string, node: unknown) => {
+    const button = findCircuit(id)?.nodes?.find((n) => n.id === node && n.type === "button");
+    if (!button) throw wsError("service_validation_error", `Im Schaltplan ${id} gibt es keinen Taster ${node}.`);
+    pressed.set(id, button.id);
+    refreshCircuit(id);
+    setTimeout(() => {
+      pressed.delete(id);
+      refreshCircuit(id);
+    }, Number(button.config?.duration_s ?? 0) * 1000);
+  };
   const saveCircuit = (input: unknown): Circuit => {
     const circuit = call<Circuit>("automaton_normalize", input);
     const issues = call<Issue[]>("automaton_validate", circuit);
@@ -282,8 +341,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     const index = store.circuits.findIndex((c) => c.id === circuit.id);
     if (index < 0) store.circuits.push(circuit);
     else store.circuits[index] = circuit;
-    persist();
-    refreshAutomaton();
+    circuitsChanged();
     return circuit;
   };
 
@@ -363,11 +421,15 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       const circuit = saveCircuit(field(msg, "circuit"));
       return { circuit, issues: call("automaton_validate", circuit) };
     },
+    [`${PREFIX}automaton/set_enabled`]: (msg) => {
+      setEnabled(field(msg, "circuit_id"), field(msg, "enabled"));
+      return null;
+    },
     [`${PREFIX}automaton/delete`]: (msg) => {
       const id = field<string>(msg, "circuit_id");
       store.circuits = store.circuits.filter((c) => c.id !== id);
       live.get(id)?.log.splice(0);
-      persist();
+      circuitsChanged();
       return null;
     },
     // shortcut: format yaml liefert ebenfalls JSON (gültiges YAML), damit der Import es wieder liest
@@ -425,14 +487,10 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       assign(label, msg, ["icon", "color", "description"]);
       labels.push(label);
       persist();
+      fire("label_registry_updated");
       return label;
     },
     "config/auth/list": () => demo.users,
-    // wie HA: Ablauf in der Unterschrift; server.mjs prüft ihn beim Bild (authSig = Ablauf in ms)
-    "auth/sign_path": (msg) => {
-      const path = field<string>(msg, "path");
-      return { path: path.startsWith(IMAGE_URL) ? `${path}?authSig=${Date.now() + Number(msg.expires ?? 30) * 1000}` : path };
-    },
   };
 
   const allowed = (type: string) => {
@@ -459,12 +517,17 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     },
     [`${PREFIX}automaton/subscribe`]: (cb, msg) => {
       const id = field<string>(msg, "circuit_id");
-      const entry = live.get(id) ?? { listeners: new Set<Listener>(), log: [] };
-      live.set(id, entry);
+      const entry = liveEntry(id);
       entry.listeners.add(cb);
       entry.values = values(findCircuit(id));
       setTimeout(() => cb({ values: entry.values, log: entry.log }), 0);
       return () => entry.listeners.delete(cb);
+    },
+    subscribe_events: (cb, msg) => {
+      const type = field<string>(msg, "event_type");
+      const listeners = busListeners.get(type) ?? new Set<Listener>();
+      busListeners.set(type, listeners.add(cb));
+      return () => listeners.delete(cb);
     },
   };
   const subscribeMessage = async <T>(callback: (msg: T) => void, msg: Msg): Promise<() => void> => {
@@ -483,6 +546,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
   // --- Dienste: Schalten ändert Zustände und löst die Abonnenten aus
   const callService = async (domain: string, service: string, data: Msg = {}, target: Msg = {}) => {
     await delay(100);
+    if (domain === "multisite_panel" && service === "automaton_trigger_button") triggerButton(String(data.circuit), data.node);
     const ids = [data.entity_id, target.entity_id].flat().filter((id): id is string => typeof id === "string" && !!states[id]);
     for (const id of ids) {
       const st = states[id];
@@ -496,6 +560,11 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       }
       const on = ({ toggle: !isOn, turn_on: true, open_cover: true, turn_off: false, close_cover: false } as Record<string, boolean>)[service];
       if (on === undefined) continue;
+      const circuit = store.circuits.find((c) => switchId(c) === id);
+      if (circuit) {
+        setEnabled(circuit.id, on);
+        continue;
+      }
       const attributes: Msg = {};
       if (d === "light") {
         const pct = data.brightness_pct === undefined ? undefined : Math.round(Number(data.brightness_pct) * 2.55);
@@ -518,6 +587,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
   };
 
   if (!localStorage.getItem(KEY)) syncSiteLabels(); // wie nach dem ersten Speichern
+  syncSwitches();
   hass = {
     ...registryParts(),
     states,
@@ -538,6 +608,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     formatEntityName: (stateObj: HassEntityState, name?: unknown) => (typeof name === "string" ? name : String(stateObj.attributes.friendly_name ?? stateObj.entity_id)),
     formatEntityState,
     hassUrl: (path = "") => path,
+    fetchWithAuth: (path, init) => fetch(path, { ...init, headers: { ...init?.headers, authorization: `Bearer ${hass.auth.accessToken}` } }),
     auth: { accessToken: admin ? "dev-admin" : "dev-gast", expired: false, refreshAccessToken: async () => {} },
   };
 
@@ -545,8 +616,10 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
   globalThis.addEventListener?.("storage", (event) => {
     if (event.key !== KEY) return;
     store = loadStore();
+    syncSwitches();
     configListeners.forEach((cb) => cb(payload()));
-    publish(registryParts());
+    publish({ ...registryParts(), states });
+    fire("label_registry_updated");
   });
   if (ticking) {
     // Leistung schwankt leicht, Zähler laufen weiter: Flussbilder und Karten bleiben lebendig

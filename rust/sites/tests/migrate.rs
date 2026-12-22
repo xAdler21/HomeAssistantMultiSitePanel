@@ -1,4 +1,4 @@
-//! Import aus 0.4 (Plan Phase 1): die Beispielkonfiguration aus `legacy/beispiel` wird korrekt in die
+//! Import aus 0.4 (Plan Phase 1): die Beispielkonfiguration von 0.4 (Tag `v0.4.0`, `beispiel/`) wird korrekt in die
 //! neuen Stores übersetzt. Alle Daten sind erfunden.
 
 use msp_common::{Issue, Level};
@@ -512,7 +512,7 @@ fn pv_hinter_dem_zaehler() {
 #[test]
 fn sichtfilter_mit_benutzerliste() {
     // 0.4: eine Regel mit Standorten beschränkt ihren Benutzer, alle anderen sehen alles; erkannt wurde der
-    // Benutzer an der ID oder am Namen (das Beispiel in legacy/beispiel nutzt nur den Namen), die erste Regel gilt.
+    // Benutzer an der ID oder am Namen (das Beispiel von 0.4 nutzt nur den Namen), die erste Regel gilt.
     let mut registry = registry();
     registry.users = serde_json::from_value(json!([
         {"id": "u_erika", "name": "Erika Beispiel"}, {"id": "u_max", "name": "Max Mustermann"},

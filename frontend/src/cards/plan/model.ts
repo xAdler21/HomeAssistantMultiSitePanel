@@ -1,4 +1,4 @@
-// Reine Logik der Lageplan-Karte (ohne DOM): Zoom-Rechnung, Zustand und Antippen der Punkte, Merken signierter Bildpfade.
+// Reine Logik der Lageplan-Karte (ohne DOM): Zoom-Rechnung, Zustand und Antippen der Punkte, Bild als Blob-URL.
 import type { HassEntityState } from "../../shared/types.ts";
 import type { PlanMarker } from "../../shared/ws.ts";
 
@@ -103,40 +103,33 @@ export function markerIcon(marker: Pick<PlanMarker, "entity_id" | "icon">, state
 
 export const isPlaced = (m: PlanMarker): m is PlanMarker & Point => m.x !== null && m.y !== null;
 
-// --- Signierte Bildpfade --------------------------------------------------------------------------
+// --- Bild -----------------------------------------------------------------------------------------
 
-/** Gültigkeit in Sekunden; gleich bleibende Adresse, damit der Browser das große Bild aus dem Zwischenspeicher nimmt. */
-export const SIGN_SECONDS = 7 * 86400;
-const MARGIN_MS = 3600_000;
+/** Blob-URL genau eines Bilds: `load` ersetzt das vorige, `clear` gibt es frei; Antworten eines ersetzten Abrufs verfallen. */
+export class BlobImage {
+  #show: (url: string | undefined, error?: unknown) => void;
+  #url?: string;
+  #request?: AbortController;
 
-type Store = Pick<Storage, "getItem" | "setItem">;
-const signKey = (userId: string, file: string) => `multisite-image:${userId}:${file}`;
-const pending = new Map<string, Promise<string>>();
+  constructor(show: (url: string | undefined, error?: unknown) => void) {
+    this.#show = show;
+  }
 
-/** Gemerkter Pfad, sonst neu signiert; `fresh` überspringt den gemerkten (das Laden damit ist fehlgeschlagen). */
-export function signedPath(storage: Store, userId: string, file: string, sign: () => Promise<string>, fresh = false, now = Date.now()): Promise<string> {
-  const key = signKey(userId, file);
-  if (!fresh) {
+  async load(get: (signal: AbortSignal) => Promise<Blob>): Promise<void> {
+    this.clear();
+    const { signal } = (this.#request = new AbortController());
     try {
-      const hit = JSON.parse(storage.getItem(key) ?? "null") as { path?: unknown; exp?: unknown } | null;
-      if (typeof hit?.path === "string" && Number(hit.exp) > now) return Promise.resolve(hit.path);
-    } catch {
-      // kaputter Eintrag oder gesperrter Speicher: neu signieren
+      const blob = await get(signal);
+      if (!signal.aborted) this.#show((this.#url = URL.createObjectURL(blob)));
+    } catch (err) {
+      if (!signal.aborted) this.#show(undefined, err);
     }
   }
-  let job = pending.get(key); // mehrere Karten mit demselben Bild: nur einmal signieren
-  if (!job) {
-    job = sign()
-      .then((path) => {
-        try {
-          storage.setItem(key, JSON.stringify({ path, exp: now + SIGN_SECONDS * 1000 - MARGIN_MS }));
-        } catch {
-          // Speicher voll oder gesperrt: gilt nur für diesen Aufruf
-        }
-        return path;
-      })
-      .finally(() => pending.delete(key));
-    pending.set(key, job);
+
+  clear(): void {
+    this.#request?.abort();
+    if (this.#url) URL.revokeObjectURL(this.#url);
+    this.#url = undefined;
+    this.#show(undefined);
   }
-  return job;
 }

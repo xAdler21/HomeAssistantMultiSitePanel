@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 from http import HTTPStatus
+import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 import time
 from typing import Any
 
@@ -24,7 +26,7 @@ from .const import (
     SIGNAL_CONFIG_UPDATED,
 )
 from .data import MultisiteData
-from .store import normalize_plans
+from .store import async_v04_images, normalize_plans
 
 # wie `is_image_name` im Rust-Kern; schließt Pfade aus
 IMAGE_NAME = re.compile(r"plan-[0-9a-f]{16}\.(jpg|png|webp)")
@@ -75,7 +77,7 @@ class ImageUploadView(HomeAssistantView):
 
 
 class ImageView(HomeAssistantView):
-    """Liefert ein Bild an angemeldete Benutzer (im Browser über `auth/sign_path`)."""
+    """Liefert ein Bild an angemeldete Benutzer (die Karte holt es mit Anmeldung, nicht über sign_path)."""
 
     url = IMAGE_URL + "/{file}"
     name = "api:multisite_panel:image"
@@ -91,26 +93,39 @@ class ImageView(HomeAssistantView):
 
 def _write(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # auch bei schon vorhandener Datei: neues Änderungsdatum schützt sie 24 h vor dem Aufräumen
-    path.write_bytes(content)
+    # Erst vollständig daneben schreiben: der Browser merkt sich ein halb gelesenes Bild sonst ein Jahr lang
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(content)
+            tmp.close()
+            os.replace(tmp.name, path)
+        except OSError:
+            tmp.close()
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
 
 
 async def async_save_plans(hass: HomeAssistant, data: MultisiteData, plans: Any) -> list[Any]:
     """Prüft (Rust), speichert, meldet die Änderung und räumt Bilder auf. CoreError bei Fehlern."""
     normalized = normalize_plans(data.core, plans, data.sites)
+    before = {p["image"] for p in data.plans if p.get("image")}
     await data.stores.plans.async_save({"plans": normalized})
     data.plans = normalized
     async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED)
     used = {p["image"] for p in normalized if p.get("image")}
     used |= {s["image"] for s in data.sites.get("sites", []) if s.get("image")}
-    await hass.async_add_executor_job(_cleanup_images, image_dir(hass), used)
+    used |= await async_v04_images(hass)
+    await hass.async_add_executor_job(_cleanup_images, image_dir(hass), used, before - used)
     return normalized
 
 
-def _cleanup_images(folder: Path, used: set[str]) -> None:
-    """Löscht Bilder, die weder ein Lageplan noch ein Standort nutzt und die älter als einen Tag sind."""
+def _cleanup_images(folder: Path, used: set[str], released: set[str]) -> None:
+    """Löscht Bilder, die seit IMAGE_KEEP_SECONDS nichts nutzt; für gerade entfernte beginnt die Frist."""
     if not folder.is_dir():
         return
+    for name in released:
+        if (folder / name).is_file():
+            os.utime(folder / name)
     limit = time.time() - IMAGE_KEEP_SECONDS
     for path in folder.iterdir():
         if IMAGE_NAME.fullmatch(path.name) and path.name not in used and path.stat().st_mtime < limit:

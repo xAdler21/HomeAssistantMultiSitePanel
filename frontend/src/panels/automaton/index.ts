@@ -6,13 +6,13 @@ import { live } from "lit/directives/live.js";
 import { loadCore } from "../../shared/core.ts";
 import type { HomeAssistant, Issue, Site } from "../../shared/types.ts";
 import { apiError, subscribeConfig } from "../../shared/ws.ts";
-import { deleteCircuit, getCircuit, listCircuits, listLabels, pressButton, saveCircuit, subscribeCircuit } from "./api.ts";
+import { deleteCircuit, getCircuit, listCircuits, listLabels, pressButton, saveCircuit, setCircuitEnabled, subscribeCircuit } from "./api.ts";
 import type { CanvasHandle, CanvasProps, NodeView } from "./canvas.tsx";
 import { entityName, messages, renderInspector } from "./inspector.ts";
 import {
   BLOCK_ICONS, BLOCK_MIME, CATEGORIES, CATEGORY_ICONS, addNode, applyLive, circuitId, connect, copy, cycleForce, fieldValue, forcedAt, formatDuration,
-  fromLocalInput, groupCircuits, history, issuesByNode, lastSwitch, localInput, moveNodes, nextOption, paste, readDrafts, record, redo, removeElements,
-  sameJson, scenario, setConfig, snap, stepIndex, symbol, undo, uniqueId, unknownEntities, writeDraft,
+  fromLocalInput, groupCircuits, history, issuesByNode, lastSwitch, localInput, moveNodes, nextOption, paste, readDrafts, rebaseDraft, record, redo, removeElements,
+  sameJson, scenario, setConfig, snap, stepIndex, symbol, undo, uniqueId, unknownEntities, withEnabled, writeDraft,
   type BlockDef, type Category, type Circuit, type CircuitNode, type Clip, type Draft, type Forced, type History, type Lang, type Link, type LogEntry,
   type Step, type Summary, type TimePoint, type Values,
 } from "./logic.ts";
@@ -186,6 +186,8 @@ export class AutomatonPanel extends LitElement {
       const sub = subscribeCircuit(this.hass, id, (event) => {
         this.live = { ...this.live, [id]: applyLive(this.live[id], event, first) };
         first = false;
+        // ohne `errors`: Schaltplan gelöscht oder Engine noch nicht gestartet, dann sagt `enabled` nichts
+        if (event.values?.errors) this.applyEnabled(id, event.values.enabled);
       }).catch(() => () => undefined);
       this.subs.set(id, sub);
     }
@@ -384,8 +386,11 @@ export class AutomatonPanel extends LitElement {
     try {
       const { circuit } = await getCircuit(this.hass, id);
       // Auf dem Handy wird nur angezeigt, was läuft; sonst holt ein Entwurf im Browser die Arbeit zurück
-      const draft = this.narrow ? undefined : readDrafts(localStorage)[id];
-      this.enter(circuit, circuit, draft && !draft.isNew && !sameJson(draft.circuit, circuit) ? draft : undefined);
+      const stored = this.narrow ? undefined : readDrafts(localStorage)[id];
+      const draft = stored && !stored.isNew ? { ...stored, circuit: rebaseDraft(stored, circuit) } : undefined;
+      const changed = !!draft && !sameJson(draft.circuit, circuit);
+      if (draft && !changed) writeDraft(localStorage, id, null);
+      this.enter(circuit, circuit, changed ? draft : undefined);
     } catch (err) {
       this.toast(tx(this.hass, "automaton.load_failed", { message: apiError(err).message }), true);
     }
@@ -444,18 +449,22 @@ export class AutomatonPanel extends LitElement {
   /** Aktiv-Schalter der Übersicht und der Handy-Ansicht: wirkt sofort auf den gespeicherten Stand. */
   private async setEnabled(id: string, enabled: boolean): Promise<void> {
     try {
-      const { circuit } = await getCircuit(this.hass, id);
-      const result = await saveCircuit(this.hass, { ...circuit, enabled });
-      if (this.hist && this.saved?.id === id) {
-        const clean = !this.dirty;
-        this.saved = result.circuit;
-        if (clean) this.hist = { ...this.hist, present: result.circuit };
-      }
+      await setCircuitEnabled(this.hass, id, enabled);
+      this.applyEnabled(id, enabled);
       await this.reload();
     } catch (err) {
       this.toast(tx(this.hass, "automaton.toggle_failed", { message: apiError(err).message }), true);
       this.requestUpdate();
     }
+  }
+
+  /** Gespeicherter Aktiv-Schalter umgelegt (hier, über switch.automaton_<id> oder anderswo): offenen Schaltplan nachziehen. */
+  private applyEnabled(id: string, enabled: boolean): void {
+    // während des Speicherns kommt der eigene Stand zurück, den übernimmt save()
+    if (!this.hist || this.saving || this.saved?.id !== id || this.saved.enabled === enabled) return;
+    this.saved = { ...this.saved, enabled };
+    this.hist = withEnabled(this.hist, enabled);
+    this.persistDraft();
   }
 
   // --- Editor: Bearbeiten ----------------------------------------------------------------------------
@@ -469,7 +478,7 @@ export class AutomatonPanel extends LitElement {
   private persistDraft(): void {
     if (!this.hist || this.narrow) return;
     const c = this.hist.present;
-    writeDraft(localStorage, c.id, this.dirty ? { circuit: c, at: Date.now(), isNew: !this.saved } : null);
+    writeDraft(localStorage, c.id, this.dirty ? { circuit: c, at: Date.now(), isNew: !this.saved, base: this.saved?.enabled } : null);
   }
 
   private undo(): void {

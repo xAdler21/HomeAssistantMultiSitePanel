@@ -122,7 +122,7 @@ Gleichstand nach Originaltext, dann entity_id; leerer Name = Teil der Entitäts-
 Standorte mit `draft: true` (aus 0.4 `entwurf`) fehlen im Dashboard. `users` → `visible: [{user: id}]`.
 Ausgabe nur normale Karten (`tile`, `heading`, `statistics-graph`, …) und `custom:multisite-*`; eigene Karten
 tragen den View-Pfad im Feld `view` (`multisite-site-card {site, view}`, `multisite-floor-card {site, floor,
-view}`) und navigieren relativ. Lagepläne: je Plan eines Standorts (ohne Entwürfe) eine Karte
+view}`) und navigieren relativ. Lagepläne: je Plan eines Standorts (ohne Entwürfe und Pläne ohne Bild) eine Karte
 `{"type": "custom:multisite-plan-card", "plan": <id>}` in einer Sektion „Lageplan“ am Ende des Standort-Views; mit
 `floor` einer Etage des Standorts (Modus `floors`) stattdessen am Ende von deren Subview. Pläne ohne oder mit
 unbekanntem Standort erscheinen nicht. Ohne Standorte (Entwürfe zählen nicht) steht im View `start` statt der
@@ -341,10 +341,11 @@ custom_components/multisite_panel/
   | Aufruf | Zweck |
   |---|---|
   | `POST /api/multisite_panel/image` (Admin, sonst 401) | Bild roh im Body, `Content-Type` `image/jpeg`, `image/png` oder `image/webp` (sonst 415 `unsupported_type`), bis 40 MB (beim Lesen geprüft, sonst 413 `too_large`), leer 400 `empty`; Antwort `{"file": "plan-<sha256:16>.<ext>", "bytes"}` |
-  | `GET /api/multisite_panel/image/{file}` | Bild an angemeldete Benutzer (`<img>` über `auth/sign_path`); nur Namen im Muster, sonst 404; `Cache-Control: immutable` |
+  | `GET /api/multisite_panel/image/{file}` | Bild an angemeldete Benutzer (im Browser mit `hass.fetchWithAuth` geholt und als Blob-URL gezeigt, nicht über `auth/sign_path`: HA verwirft die Unterschriften bei jedem Neustart); nur Namen im Muster, sonst 404; `Cache-Control: immutable` |
 
   Beim Speichern der Lagepläne (`plans/save`, `import`) werden Bilder gelöscht, die weder ein Plan noch
-  `sites[].image` nutzt und die älter als 24 h sind (auch nie benutzte Uploads).
+  `sites[].image` noch die 0.4-Sicherung nutzt. Die Frist von 30 Tagen beginnt mit dem Hochladen bzw. mit dem
+  Speichern, das das Bild aus den Plänen entfernt. So bleiben Rückgängig, Entwürfe im Browser und ältere Exporte heil.
 
   Prüfen, Probelauf und Blockkatalog des Automaton laufen im Browser über WASM (Entscheidung E4), darum gibt
   es dafür keine Websocket-Befehle.

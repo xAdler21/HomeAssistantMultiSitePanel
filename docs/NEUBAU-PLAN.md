@@ -506,3 +506,4 @@ Stand 2026-12-16. Abweichungen vom Plan oben, mit dem Nutzer geklärt oder aus s
 | E18 | Python-Klasse `Engine` ist thread-sicher (kein `unsendable`). | HA kann das Objekt in einem anderen Thread freigeben; sonst bliebe es mit Warnung im Speicher. |
 | E19 | Die Lageplan-Karte (Phase 8, „optional“) wird gebaut: `multisite-plan-card`, Einrichtung im Bereich „Lagepläne“, der Import übersetzt `plaene`. | 0.4 hatte sie; ohne Karte gingen die eingerichteten Pläne beim Umstieg verloren. |
 | E20 | Punkte auf Lageplänen stehen in **Prozent** der Bildbreite/-höhe (0–100), nicht in Pixeln. | So speicherte es 0.4; unabhängig von der Bildgröße, die in 0.4 oft fehlt. |
+| E21 | Die ID eines gespeicherten Standorts ist fest. | Dashboard, Energie, Lagepläne und Schaltpläne verweisen darauf; nach einer Änderung fehlten z. B. die Lagepläne ohne Meldung. |

@@ -94,6 +94,7 @@ async function save(p: SetupPanel): Promise<void> {
   if (!s.hist || s.saving || !dirty(p)) return;
   if (hasErrors(p)) return p.toast(tl(h, "setup.save_blocked"), true);
   s.saving = true;
+  p.requestUpdate();
   const sent = s.hist.present;
   try {
     const { config } = await savePlans(h, sent);
@@ -124,6 +125,7 @@ function step(p: SetupPanel, move: typeof undo): void {
 export const plansDraft: SectionDraft = {
   dirty,
   hasErrors,
+  saving: (p) => ps(p).saving,
   canUndo: (p) => !!ps(p).hist?.past.length,
   canRedo: (p) => !!ps(p).hist?.future.length,
   undo: (p) => step(p, undo),
@@ -142,6 +144,12 @@ export function received(p: SetupPanel, payload: ConfigPayload): void {
     const stored = readPlansDraft(localStorage, userId(p));
     if (stored && !same(stored.draft, config)) s.restore = stored;
   } else if (same(s.hist.present, old)) {
+    if (!same(old, config)) {
+      // Indizes können jetzt etwas anderes meinen: Plan über seine ID wiederfinden, den Rest schließen
+      s.plan = Math.max(0, config.plans.findIndex((x) => x.id === old.plans[s.plan]?.id));
+      s.marker = s.pick = undefined;
+      p.confirm = null;
+    }
     s.hist = replace(s.hist, config); // unverändert: neuen Stand übernehmen
   } else if (!s.saving && !same(old, config)) {
     s.external = true; // Entwurf behalten, nur Hinweis
@@ -153,8 +161,12 @@ function answerRestore(p: SetupPanel, yes: boolean): void {
   const s = ps(p);
   const stored = s.restore;
   s.restore = undefined;
-  if (yes && stored && s.hist) set(p, record(s.hist, stored.draft));
-  else persist(p); // ersetzt den alten Entwurf durch den jetzigen Stand (ohne Änderung: entfernt)
+  if (yes && stored && s.hist) {
+    s.marker = s.pick = undefined;
+    p.confirm = null;
+    set(p, record(s.hist, stored.draft));
+    s.external = !same(stored.base, s.saved); // inzwischen anderswo gespeichert
+  } else persist(p); // ersetzt den alten Entwurf durch den jetzigen Stand (ohne Änderung: entfernt)
   p.requestUpdate();
 }
 

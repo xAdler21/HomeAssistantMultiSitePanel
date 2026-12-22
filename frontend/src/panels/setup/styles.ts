@@ -217,6 +217,11 @@ export const styles = css`
     font: inherit;
     font-size: 16px; /* iOS zoomt bei kleinerer Schrift in Eingabefelder */
   }
+  input[readonly] {
+    border-style: dashed;
+    background: none;
+    color: var(--secondary-text-color);
+  }
   textarea {
     font-family: var(--ha-font-family-code, monospace);
     font-size: 13px;
@@ -358,6 +363,10 @@ export const styles = css`
     font-size: var(--ha-font-size-s, 12px);
     line-height: 20px;
     text-align: center;
+  }
+  .badge.warning {
+    background: var(--warning-color, #ffa600);
+    color: #141414;
   }
   .create {
     display: flex;

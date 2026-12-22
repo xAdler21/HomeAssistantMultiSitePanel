@@ -329,6 +329,7 @@ impl<'a> Gen<'a> {
         let plans: Vec<(&Plan, Option<&String>)> = (self.input.plans.iter())
             .filter(|p| {
                 p.site.as_ref() == Some(&site.id)
+                    && p.image.is_some()
                     && p.extra.get("draft") != Some(&Value::Bool(true))
             })
             .map(|p| {

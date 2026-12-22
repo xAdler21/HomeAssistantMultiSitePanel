@@ -33,5 +33,5 @@ IMAGE_DIR = DOMAIN
 IMAGE_URL = "/api/multisite_panel/image"
 IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 IMAGE_MAX_BYTES = 40 * 1024 * 1024
-# Ungenutzte Bilder bleiben so lange liegen (frisch hochgeladen, aber noch nicht gespeichert)
-IMAGE_KEEP_SECONDS = 24 * 3600
+# Ungenutzte Bilder bleiben so lange liegen (Entwurf im Browser, Rückgängig nach dem Speichern, alter Export)
+IMAGE_KEEP_SECONDS = 30 * 24 * 3600

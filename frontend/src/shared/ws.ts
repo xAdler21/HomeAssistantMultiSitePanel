@@ -4,6 +4,10 @@ import type { ApiError, ConfigPayload, EnergyConfig, HomeAssistant, Issue, Sites
 export const subscribeConfig = (hass: HomeAssistant, onChange: (payload: ConfigPayload) => void): Promise<() => void> =>
   hass.connection.subscribeMessage<ConfigPayload>(onChange, { type: "multisite_panel/config/subscribe" });
 
+/** Label-Register geändert (das Ereignis nennt nur die ID, neu laden macht der Aufrufer); wie subscribeEvents in HA. */
+export const subscribeLabels = (hass: HomeAssistant, onChange: () => void): Promise<() => void> =>
+  hass.connection.subscribeMessage(onChange, { type: "subscribe_events", event_type: "label_registry_updated" });
+
 export const saveSites = (hass: HomeAssistant, config: SitesConfig) =>
   hass.callWS<{ config: SitesConfig }>({ type: "multisite_panel/sites/save", config });
 
@@ -65,15 +69,20 @@ export const savePlans = (hass: HomeAssistant, config: PlansConfig) =>
 
 export const IMAGE_URL = "/api/multisite_panel/image";
 
-/** Signierter Pfad (Parameter authSig) für <img>; HA bindet ihn an die Anmeldung und verwirft alle bei einem Neustart. */
-export const signPath = async (hass: HomeAssistant, path: string, expires: number) =>
-  (await hass.callWS<{ path: string }>({ type: "auth/sign_path", path, expires })).path;
-
-/** Teile des hass-Objekts für eigene HTTP-Aufrufe (HA: hassUrl und Auth aus home-assistant-js-websocket). */
+/** Teile des hass-Objekts für eigene HTTP-Aufrufe (HA: connection-mixin.ts, Auth aus home-assistant-js-websocket). */
 type HttpHass = HomeAssistant & {
   hassUrl(path: string): string;
+  fetchWithAuth(path: string, init?: RequestInit): Promise<Response>;
   auth: { accessToken: string; expired: boolean; refreshAccessToken(): Promise<void> };
 };
+
+/** Bild eines Lageplans mit Anmeldung (Bearer-Token) holen. Kein signierter Pfad: HA verwirft die Unterschriften bei jedem
+ *  Neustart und zählt den ersten Abruf danach als fehlgeschlagene Anmeldung (ip_ban). */
+export async function fetchImage(hass: HomeAssistant, file: string, signal: AbortSignal): Promise<Blob> {
+  const response = await (hass as HttpHass).fetchWithAuth(`${IMAGE_URL}/${file}`, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.blob();
+}
 
 const UPLOAD_STATUS: Record<number, string> = { 0: "network", 400: "empty", 401: "unauthorized", 413: "too_large", 415: "unsupported_type" };
 

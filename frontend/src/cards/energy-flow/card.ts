@@ -53,7 +53,7 @@ class FlowCardContent extends EnergyBase {
     super.willUpdate();
     const { hass, config, payload, core } = this;
     if (!hass || !config?.medium || !payload || !core) return;
-    const filter = JSON.stringify(config.site ? { medium: config.medium, site: config.site } : { medium: config.medium });
+    const filter = JSON.stringify({ medium: config.medium, site: config.site || null, root: config.root || null });
     const energy = this.energy ?? payload.energy;
     try {
       if (energy !== this.#energy || filter !== this.#filter) {
@@ -70,7 +70,11 @@ class FlowCardContent extends EnergyBase {
       }
     } catch (err) {
       this.#layout = this.#flow = undefined;
-      this.#problem = apiError(err).message;
+      const { code, message } = apiError(err);
+      this.#problem =
+        config.root && code === "invalid_filter"
+          ? te(hass, "energy.root_missing", { id: config.root, medium: mediumName(hass, config.medium) })
+          : `${te(hass, "energy.error")}: ${message}`;
     }
   }
 
@@ -83,12 +87,11 @@ class FlowCardContent extends EnergyBase {
     const pending = this.pending();
     if (pending || !payload) return message(pending ?? "");
     if (config.site && !site) return message(te(hass, "energy.site_missing", { id: config.site }));
-    if (this.#problem) return message(`${te(hass, "energy.error")}: ${this.#problem}`);
+    if (this.#problem) return message(this.#problem);
     const layout = this.#layout;
     const flow = this.#flow;
     if (!layout || !flow || !Object.keys(flow.nodes).length) return message(te(hass, "energy.empty"));
-    const root = config.root ? html`<p class="hint"><ha-icon icon="mdi:information-outline"></ha-icon>${te(hass, "energy.root_ignored", { id: config.root })}</p>` : nothing;
-    return this.frame(title, html`${this.#diagram(layout, flow, (this.energy ?? payload.energy).nodes)}${root}`);
+    return this.frame(title, this.#diagram(layout, flow, (this.energy ?? payload.energy).nodes));
   }
 
   #diagram(layout: Layout, flow: Flow, all: EnergyNode[]) {

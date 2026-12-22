@@ -1,5 +1,6 @@
 // Schlichter Editor der Energie-Karten (Medium und Standort bzw. Heizanlage) und Startwerte der Kartenauswahl.
 import { LitElement, css, html, nothing } from "lit";
+import { live } from "lit/directives/live.js";
 import type { ConfigPayload, HomeAssistant } from "../../shared/types.ts";
 import { fetchConfig, watchConfig } from "../config.ts";
 import { MEDIA, type EnergyCardConfig, type EnergyCardKind } from "./shell.ts";
@@ -57,8 +58,8 @@ class EnergyCardEditor extends LitElement {
     const empty = optional ? te(this.hass, "energy.editor.all_sites") : "";
     return html`<label>${te(this.hass, label)}
       <select @change=${(e: Event) => this.#set(key, (e.target as HTMLSelectElement).value)}>
-        ${value && !optional ? nothing : html`<option value="" ?selected=${!value}>${empty}</option>`}
-        ${options.map(([id, name]) => html`<option value=${id} ?selected=${id === value}>${name}</option>`)}
+        ${value && !optional ? nothing : html`<option value="" .selected=${live(!value)}>${empty}</option>`}
+        ${options.map(([id, name]) => html`<option value=${id} .selected=${live(id === value)}>${name}</option>`)}
       </select>
     </label>`;
   }

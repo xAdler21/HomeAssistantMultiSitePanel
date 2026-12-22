@@ -10,6 +10,8 @@ export const getCircuit = (hass: HomeAssistant, id: string) => hass.callWS<{ cir
 
 export const saveCircuit = (hass: HomeAssistant, circuit: Circuit) => hass.callWS<{ circuit: Circuit; issues: Issue[] }>({ type: `${P}save`, circuit });
 
+export const setCircuitEnabled = (hass: HomeAssistant, id: string, enabled: boolean) => hass.callWS<null>({ type: `${P}set_enabled`, circuit_id: id, enabled });
+
 export const deleteCircuit = (hass: HomeAssistant, id: string) => hass.callWS<null>({ type: `${P}delete`, circuit_id: id });
 
 /** Live-Werte und Log: zuerst vollständig, dann nur Änderungen */
