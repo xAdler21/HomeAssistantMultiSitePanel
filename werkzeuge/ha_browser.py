@@ -118,14 +118,19 @@ async (panel) => {
 }
 """
 
-# Im Einrichtungs-Panel: anderswo speichern; die offene Seite muss es über ihr Abo mitbekommen
-SAVE_ELSEWHERE = """
-async (panel, name) => {
-  const config = structuredClone(panel.saved);
-  config.sites[0].name = name;
-  await panel.hass.callWS({ type: "multisite_panel/sites/save", config });
-  await new Promise((r) => setTimeout(r, 1000));
-  return panel.saved.sites[0].name;
+# In der Seite: Standort umbenennen, wie von einem anderen Gerät aus; die offenen Karten müssen es mitbekommen
+RENAME = """
+async (name) => {
+  const { hass } = document.querySelector("home-assistant");
+  const { sites } = await new Promise((resolve) => {
+    const unsub = hass.connection.subscribeMessage((payload) => {
+      resolve(payload);
+      unsub.then((u) => u());
+    }, { type: "multisite_panel/config/subscribe" });
+  });
+  sites.sites[0].name = name;
+  await hass.callWS({ type: "multisite_panel/sites/save", config: sites });
+  await new Promise((r) => setTimeout(r, 1500));
 }
 """
 
@@ -237,22 +242,24 @@ def run(page: Page, shots: Path) -> list[str]:
         problems.append(f"Raum zuordnen: {problem}")
     look("raum-zugeordnet")
 
-    panel.evaluate(
-        """(panel) => panel.hass.fetchWithAuth("/api/config/config_entries/entry/probe/reload", { method: "POST" })"""
-    )
+    # Offenes Dashboard: Neuladen der Integration und Neustart von HA
+    visit(f"/{DASHBOARD}/orte", "vor-neuladen")
+    hass = "document.querySelector('home-assistant').hass"
+    page.evaluate(f"{hass}.callApi('POST', 'config/config_entries/entry/probe/reload')")
     page.wait_for_timeout(3000)
-    if (name := panel.evaluate(SAVE_ELSEWHERE, "Nach Neuladen")) != "Nach Neuladen":
-        problems.append(f"Nach dem Neuladen der Integration zeigt die offene Seite {name}")
+    page.evaluate(RENAME, "Nach Neuladen")
+    look("nach-neuladen")
+    if not page.locator("multisite-site-card").get_by_text("Nach Neuladen").count():
+        problems.append("Nach dem Neuladen der Integration bleibt das offene Dashboard auf altem Stand")
 
-    panel.evaluate(
-        """(panel) => void panel.hass.callService("homeassistant", "restart").catch(() => undefined)"""
-    )
-    page.wait_for_function("!document.querySelector('home-assistant').hass.connected", timeout=60000)
-    page.wait_for_function("document.querySelector('home-assistant').hass.connected", timeout=180000)
+    page.evaluate(f"void {hass}.callService('homeassistant', 'restart').catch(() => undefined)")
+    page.wait_for_function(f"!{hass}.connected", timeout=60000)
+    page.wait_for_function(f"{hass}.connected", timeout=180000)
     page.wait_for_timeout(20000)
-    if (name := panel.evaluate(SAVE_ELSEWHERE, "Nach Neustart")) != "Nach Neustart":
-        problems.append(f"Nach dem Neustart von HA zeigt die offene Seite {name}")
+    page.evaluate(RENAME, "Nach Neustart")
     look("nach-neustart")
+    if not page.locator("multisite-site-card").get_by_text("Nach Neustart").count():
+        problems.append("Nach dem Neustart von HA bleibt das offene Dashboard auf altem Stand")
 
     visit("/automaton", "automaton")
     page.locator("multisite-automaton-panel").get_by_text("Probe", exact=True).first.click()
