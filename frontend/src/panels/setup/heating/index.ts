@@ -259,6 +259,7 @@ function withoutSensors(p: SetupPanel) {
 export const heatingSection: SectionModule = {
   icon: "mdi:radiator",
   render: renderHeating,
+  phone: () => "waerme",
   draft: energyDraft,
   errors: (p) => issues(p).filter((i) => i.level === "error" && isHeatingIssue(i)).length,
 };

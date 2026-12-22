@@ -98,6 +98,7 @@ struct Texts {
     electricity: &'static str,
     heat: &'static str,
     welcome: &'static str,
+    menu: &'static str,
     sites: &'static str,
     favorites: &'static str,
     alerts: &'static str,
@@ -117,6 +118,7 @@ const DE: Texts = Texts {
     electricity: "Strom",
     heat: "Wärme",
     welcome: "Hallo {{ user }}",
+    menu: "Menü",
     sites: "Standorte",
     favorites: "Favoriten",
     alerts: "Hinweise",
@@ -135,6 +137,7 @@ const EN: Texts = Texts {
     electricity: "Electricity",
     heat: "Heat",
     welcome: "Hello {{ user }}",
+    menu: "Menu",
     sites: "Sites",
     favorites: "Favorites",
     alerts: "Alerts",
@@ -226,18 +229,32 @@ impl<'a> Gen<'a> {
         }
         if self.input.options.navbar {
             // Routen relativ zum Dashboard: navbar-card ≥ 1.8 vergleicht sie mit dem Ende des Pfads
-            let routes: Vec<Value> = routes
+            let mut routes: Vec<Value> = routes
                 .iter()
                 .map(|(url, label, icon)| json!({"url": url, "label": label, "icon": icon}))
                 .collect();
-            let navbar = section(vec![
-                json!({"type": "custom:navbar-card", "routes": routes}),
-            ]);
+            // Am Handy ist die Kopfleiste mit dem Menü-Knopf weg (header-card); am PC ist die Seitenleiste da
+            routes.push(
+                json!({"label": t.menu, "icon": "mdi:menu", "tap_action": {"action": "toggle-menu"},
+                               "hidden": "[[[ return navbar.isDesktop; ]]]"}),
+            );
+            // safe_area: über dem Home-Strich des iPhones statt darunter
+            let navbar = json!({"type": "custom:navbar-card", "routes": routes, "mobile": {"safe_area": true}});
             for view in &mut views {
+                let mut cards = vec![navbar.clone()];
+                // Subviews behalten die Kopfleiste: dort sitzt der Zurück-Pfeil
+                if view["subview"] != json!(true) {
+                    cards.push(json!({"type": "custom:multisite-header-card"}));
+                    let site =
+                        (self.input.config.sites.iter()).any(|s| view["path"] == json!(s.id));
+                    if site {
+                        view["header"] = json!({"card": heading(view["title"].as_str().unwrap_or_default(), None, false)});
+                    }
+                }
                 view["sections"]
                     .as_array_mut()
                     .expect("jeder View hat Sektionen")
-                    .push(navbar.clone());
+                    .push(section(cards));
             }
         }
         json!({ "views": views })

@@ -1,7 +1,7 @@
 // Lokale Vorschau ohne Home Assistant: bündelt Panels, Karten, Strategie und dev/ mit esbuild-wasm im Speicher
 // (nichts wird geschrieben) und liefert /dev/*.html sowie /multisite_panel/dist/* aus. Jede HTML-Seite baut neu.
 // Aufruf in frontend/: npm run dev  oder  node dev/server.mjs --port 8765. src/wasm/pkg muss gebaut sein.
-/* global process, console, URL, Buffer */
+/* global process, console, URL, Buffer, fetch */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -31,6 +31,7 @@ const ctx = await esbuild.context({
 let latest; // { files: Map<Pfad, Uint8Array> } oder { error: string }
 let previous = new Map(); // Dateien des vorigen Builds, falls eine offene Seite noch alte Chunks nachlädt
 let pending;
+let icons;
 const rebuild = () =>
   (pending ??= ctx
     .rebuild()
@@ -91,13 +92,18 @@ createServer(async (req, res) => {
   try {
     if (path === "/" || path === "/dev" || path === "/dev/") {
       res.writeHead(302, { Location: `/dev/index.html${url.search}` }).end();
-    } else if (path.startsWith("/dev/") && path.endsWith(".html")) {
-      const file = normalize(join(DEV, path.slice("/dev/".length)));
+    } else if ((path.startsWith("/dev/") && path.endsWith(".html")) || path.startsWith("/zuhause/")) {
+      // /zuhause/<view>: Dashboard der Handy-Vorschau, wie die Adresse in HA
+      const file = normalize(join(DEV, path.startsWith("/zuhause/") ? "dashboard.html" : path.slice("/dev/".length)));
       if (!file.startsWith(DEV)) return send(res, 404, "", "Nicht gefunden");
       const html = await readFile(file); // vor dem Build: fehlende Seite → 404
       const build = await rebuild();
       if (build.error) send(res, 500, ".html", errorPage(build.error));
       else send(res, 200, ".html", html);
+    } else if (path === "/static/mdi/iconList.json") {
+      // liefert in HA das Frontend; hier aus derselben Quelle wie die Symbole (jsDelivr)
+      icons ??= fetch("https://cdn.jsdelivr.net/npm/@mdi/svg@7/meta.json").then((r) => r.json());
+      send(res, 200, ".map", JSON.stringify((await icons).map((i) => ({ name: i.name, keywords: [...i.aliases, ...i.tags.map((t) => t.toLowerCase())] }))));
     } else if (path === IMAGE_URL || path.startsWith(`${IMAGE_URL}/`)) {
       await image(req, res, path);
     } else if (path.startsWith(`${DIST}/`)) {

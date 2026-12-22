@@ -258,6 +258,10 @@ export const energySection: SectionModule = {
   icon: "mdi:lightning-bolt",
   render: renderEnergy,
   preview: renderFlowPreview,
+  phone: (p) => {
+    const cfg = es(p).hist?.present;
+    return !cfg?.nodes.length || cfg.nodes[currentNode(p, cfg)].medium === "electricity" ? "strom" : "waerme";
+  },
   draft: energyDraft,
   received,
   errors: (p) => issues(p).filter((i) => i.level === "error" && !isHeatingIssue(i)).length,

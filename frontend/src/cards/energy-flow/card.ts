@@ -4,7 +4,7 @@ import { html, css, nothing, svg, type PropertyValues } from "lit";
 import type { EnergyConfig, EnergyNode } from "../../shared/types.ts";
 import { apiError } from "../../shared/ws.ts";
 import { EnergyBase } from "./base.ts";
-import { MEDIUM_COLOR, NODE_H, NODE_W, clip, dotSeconds, edgePath, strokeWidth } from "./geometry.ts";
+import { MEDIUM_COLOR, NODE_H, NODE_W, clip, compact, dotSeconds, edgePath, strokeWidth, type Picture, type Point } from "./geometry.ts";
 import { te, mediumName } from "./texts.ts";
 import { formatPower, langOf, powerSensors, powerValues, sensorsChanged } from "./units.ts";
 
@@ -27,13 +27,17 @@ interface Flow {
 }
 
 const PAD = 4;
-/** kleinster Maßstab auf schmalen Karten, darunter wird gescrollt */
+/** kleinster Maßstab am PC, darunter wird gescrollt */
 const MIN_SCALE = 0.8;
+/** Schmalere Karten (Handy) zeigen das gestauchte Bild ohne Scrollen */
+const COMPACT = 420;
 
 class FlowCardContent extends EnergyBase {
-  static properties = { ...EnergyBase.properties, energy: { attribute: false } };
+  static properties = { ...EnergyBase.properties, energy: { attribute: false }, width: { state: true } };
   /** Entwurf aus dem Einrichtungs-Panel statt der gespeicherten Konfiguration */
   declare energy?: EnergyConfig;
+  declare width: number;
+  #size = new ResizeObserver(([entry]) => (this.width = Math.round(entry.contentRect.width)));
   #energy?: EnergyConfig;
   #energyJson = "";
   #filter = "";
@@ -42,6 +46,21 @@ class FlowCardContent extends EnergyBase {
   #problem?: string;
   #sensors: Record<string, string> = {};
   #states?: Record<string, unknown>;
+
+  constructor() {
+    super();
+    this.width = 0;
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.#size.observe(this);
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#size.disconnect();
+  }
 
   /** Nur hass geändert: neu zeichnen, wenn sich ein Leistungssensor des Mediums geändert hat. */
   shouldUpdate(changed: PropertyValues<this>): boolean {
@@ -102,19 +121,24 @@ class FlowCardContent extends EnergyBase {
       .map((r) => ({ from: r.parent, to: `rest:${r.parent}`, power: r.power, direction: Math.sign(r.power) }));
     const edges = [...flow.edges, ...rests].filter((e) => layout.nodes[e.from] && layout.nodes[e.to]);
     const max = Math.max(1, ...edges.map((e) => Math.abs(e.power ?? 0)));
-    const [w, h] = [layout.width + 2 * PAD, layout.height + 2 * PAD];
+    const small = this.width > 0 && this.width < COMPACT;
+    const shown = [...Object.keys(flow.nodes).filter((id) => layout.nodes[id]), ...rests.map((r) => r.to)];
+    const pic: Picture = small
+      ? compact(layout.nodes, shown, this.width - 34 - 2 * PAD) // Rand und Rahmen der Karte
+      : { at: layout.nodes, w: NODE_W, h: NODE_H, width: layout.width, height: layout.height };
+    const [w, h] = [pic.width + 2 * PAD, pic.height + 2 * PAD];
     const color = MEDIUM_COLOR[this.config?.medium ?? ""] ?? "var(--primary-color)";
-    return html`<div class="scroll">
-      <svg viewBox="${-PAD} ${-PAD} ${w} ${h}" style="--c: ${color}; min-width: ${w * MIN_SCALE}px; max-width: ${w * 1.25}px" role="img"
+    return html`<div class=${small ? "compact" : "scroll"}>
+      <svg viewBox="${-PAD} ${-PAD} ${w} ${h}" style="--c: ${color}; ${small ? "" : `min-width: ${w * MIN_SCALE}px; `}max-width: ${w * 1.25}px" role="img"
         aria-label=${mediumName(this.hass, this.config?.medium ?? "")}>
-        ${edges.map((e) => this.#edge(e, layout, max))}
+        ${edges.map((e) => this.#edge(e, pic, max))}
         ${Object.entries(flow.nodes).map(([id, f]) => {
-          const at = layout.nodes[id];
+          const at = pic.at[id];
           const node = nodes.get(id);
           if (!at || !node) return nothing;
-          return this.#node(at, node.name || id, f.status, this.#value(f.status, f.power, node, lang), node.sensors.power);
+          return this.#node(pic, at, node.name || id, f.status, this.#value(f.status, f.power, node, lang), node.sensors.power);
         })}
-        ${rests.map((r) => this.#node(layout.nodes[r.to], te(this.hass, "energy.untracked"), "rest", formatPower(r.power ?? 0, lang)))}
+        ${rests.map((r) => this.#node(pic, pic.at[r.to], te(this.hass, "energy.untracked"), "rest", formatPower(r.power ?? 0, lang)))}
       </svg>
     </div>`;
   }
@@ -127,8 +151,8 @@ class FlowCardContent extends EnergyBase {
     return status === "partial" ? `${text} · ${te(this.hass, "energy.status.partial")}` : text;
   }
 
-  #edge(e: FlowEdge, layout: Layout, max: number) {
-    const d = edgePath(layout.nodes[e.from], layout.nodes[e.to]);
+  #edge(e: FlowEdge, pic: Picture, max: number) {
+    const d = edgePath(pic.at[e.from], pic.at[e.to], pic.w, pic.h);
     const width = strokeWidth(e.power, max);
     const moving = e.power !== null && e.direction !== 0;
     return svg`<g class="edge ${e.power === null ? "unknown" : ""}">
@@ -138,7 +162,7 @@ class FlowCardContent extends EnergyBase {
     </g>`;
   }
 
-  #node(at: { x: number; y: number }, name: string, cls: string, value: string, sensor?: string | null) {
+  #node({ w, h }: Picture, at: Point, name: string, cls: string, value: string, sensor?: string | null) {
     const open = sensor ? () => this.moreInfo(sensor) : undefined;
     const key = (ev: KeyboardEvent) => {
       if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -148,9 +172,12 @@ class FlowCardContent extends EnergyBase {
     return svg`<g class="node ${cls} ${open ? "tap" : ""}" transform="translate(${at.x} ${at.y})" role=${open ? "button" : nothing}
       tabindex=${open ? 0 : nothing} aria-label="${name}: ${value}" @click=${open ?? nothing} @keydown=${open ? key : nothing}>
       <title>${name}: ${value}</title>
-      <rect width=${NODE_W} height=${NODE_H} rx="10"></rect>
-      <text class="name" x="12" y="26">${clip(name, 20)}</text>
-      <text class="value" x="12" y="47">${clip(value, 22)}</text>
+      <rect width=${w} height=${h} rx=${h < NODE_H ? 8 : 10}></rect>
+      ${h < NODE_H
+        ? svg`<text class="name" x="7" y="16">${clip(name, Math.floor((w - 10) / 5.6))}</text>
+          <text class="value" x="7" y="31">${clip(value, Math.floor((w - 10) / 5.2))}</text>`
+        : svg`<text class="name" x="12" y="26">${clip(name, 20)}</text>
+          <text class="value" x="12" y="47">${clip(value, 22)}</text>`}
     </g>`;
   }
 
@@ -169,6 +196,7 @@ class FlowCardContent extends EnergyBase {
       .node.tap:focus-visible rect { stroke: var(--primary-color); stroke-width: 3px; }
       @media (hover: hover) { .node.tap:hover rect { fill: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, #fff)); } }
       text { font-size: 13px; }
+      .compact text { font-size: 11px; }
       .name { font-weight: var(--ha-font-weight-medium, 500); fill: var(--primary-text-color); }
       .value { fill: var(--secondary-text-color); }
       .rest .name { font-weight: normal; font-style: italic; fill: var(--secondary-text-color); }

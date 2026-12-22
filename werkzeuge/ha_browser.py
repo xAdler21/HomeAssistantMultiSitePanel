@@ -14,12 +14,14 @@ from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Page, TimeoutError, sync_playwright
 
 ROOT = Path(__file__).parents[1]
 HA = "http://localhost:8123"
 CLIENT = f"{HA}/"
 DASHBOARD = "msp-probe"
+NAVBAR = "https://github.com/joseluis9595/lovelace-navbar-card/releases/download/v1.8.0/navbar-card.js"
+HOME_BAR = 34  # Rand unten am iPhone
 
 # In der Seite: Etagen, Bereiche und Entitäten anlegen, 0.4 importieren, Plan, Schaltplan und Dashboard speichern
 PREPARE = """
@@ -134,6 +136,30 @@ async (name) => {
 }
 """
 
+# Mit navbar-card in iPhone-Größe: Unterkante der Knöpfe, sichtbare Höhe der Kopfleiste, scrollbare Breite
+LAYOUT = """
+() => {
+  const root = ["home-assistant-main", "ha-panel-lovelace", "hui-root"].reduce(
+    (el, tag) => el.shadowRoot.querySelector(tag), document.querySelector("home-assistant"));
+  const bottoms = [];
+  const walk = (node) => {
+    for (const el of node.querySelectorAll("*")) {
+      if (el.localName === "navbar-card" && el.shadowRoot)
+        for (const icon of el.shadowRoot.querySelectorAll("ha-icon")) bottoms.push(icon.getBoundingClientRect().bottom);
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  const wide = root.shadowRoot.querySelector("hui-view-container");
+  return {
+    navbar: Math.max(0, ...bottoms),
+    header: root.shadowRoot.querySelector(".header").getBoundingClientRect().height,
+    toolbar: root.shadowRoot.querySelector(".toolbar").getBoundingClientRect().height,
+    overflow: Math.max(wide.scrollWidth, document.documentElement.scrollWidth) - innerWidth,
+  };
+}
+"""
+
 # In der Seite: alle Elemente samt Shadow-DOM durchsehen
 SCAN = """
 () => {
@@ -185,6 +211,68 @@ def login() -> dict[str, Any]:
     step("analytics", {}, access)
     step("integration", {"client_id": CLIENT, "redirect_uri": CLIENT}, access)
     return {**tokens, "hassUrl": HA, "clientId": CLIENT, "expires": 4102444800000}
+
+
+def check_navbar(page: Page, views: list[str], look: Any) -> list[str]:
+    """navbar-card eintragen; alle Ansichten mit den Rändern eines iPhones ansehen."""
+    problems: list[str] = []
+    with urlopen(NAVBAR, timeout=60) as response:
+        source = response.read()
+    page.context.route(
+        "**/local/navbar-card.js", lambda r: r.fulfill(body=source, content_type="text/javascript")
+    )
+    create = {"type": "lovelace/resources/create", "res_type": "module", "url": "/local/navbar-card.js"}
+    page.evaluate("(msg) => document.querySelector('home-assistant').hass.callWS(msg)", create)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"top": 59, "bottom": HOME_BAR}})
+    height = page.viewport_size["height"]
+    for view in views:
+        page.goto(f"{HA}/{DASHBOARD}/{view}")
+        page.wait_for_timeout(6000)
+        look(f"navbar-{view}", False)
+        found = page.evaluate(LAYOUT)
+        print("  ", found)
+        subview = page.locator("hui-root ha-icon-button-arrow-prev").count() > 0
+        if not 0 < found["navbar"] <= height - HOME_BAR:
+            problems.append(
+                f"navbar-{view}: Navigationsleiste fehlt oder liegt unter dem Home-Strich: {found}"
+            )
+        if (found["toolbar"] > 0) != subview:
+            problems.append(f"navbar-{view}: Kopfleiste falsch (Unteransicht: {subview}): {found}")
+        if found["overflow"] > 0:
+            problems.append(f"navbar-{view}: seitlich verschiebbar: {found}")
+    return problems
+
+
+def check_phone(page: Page, look: Any) -> list[str]:
+    """Handy-Vorschau am PC: zeigt das Dashboard samt ungespeichertem Namen."""
+    small = page.viewport_size
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(f"{HA}/multisite")
+    frame = page.frame_locator("multisite-phone iframe")
+    problems = []
+    try:
+        frame.locator("hui-root").first.wait_for(state="attached", timeout=30000)
+        page.wait_for_timeout(5000)
+        page.locator("multisite-setup-panel").evaluate(
+            "(p) => p.edit({ ...p.draft, sites: p.draft.sites.map((s, k) => (k ? s : { ...s, name: 'Nur Entwurf' })) })"
+        )
+        frame.get_by_text("Nur Entwurf").first.wait_for(timeout=10000)
+    except TimeoutError as err:
+        problems.append(f"Handy-Vorschau: {err}"[:400])
+    page.wait_for_timeout(1000)
+    look("einrichtung-handy")
+    icon = page.locator("multisite-icon-picker input").first
+    icon.click()
+    icon.fill("garage")
+    if not page.locator("multisite-icon-picker").get_by_text("mdi:garage-open", exact=True).count():
+        page.wait_for_timeout(3000)
+    if not page.locator("multisite-icon-picker").get_by_text("mdi:garage-open", exact=True).count():
+        problems.append("Symbolauswahl findet mdi:garage-open nicht")
+    look("einrichtung-symbol")
+    page.on("dialog", lambda d: d.accept())  # „Ungespeicherte Änderungen“ beim Verlassen
+    page.set_viewport_size(small)
+    return problems
 
 
 def run(page: Page, shots: Path) -> list[str]:
@@ -248,6 +336,9 @@ def run(page: Page, shots: Path) -> list[str]:
     if problem := panel.evaluate(ASSIGN):
         problems.append(f"Raum zuordnen: {problem}")
     look("raum-zugeordnet")
+
+    problems += check_navbar(page, views, look)
+    problems += check_phone(page, look)
 
     # Offenes Dashboard: Neuladen der Integration und Neustart von HA
     visit(f"/{DASHBOARD}/orte", "vor-neuladen")

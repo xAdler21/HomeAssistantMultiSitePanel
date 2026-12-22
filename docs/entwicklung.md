@@ -91,7 +91,8 @@ HA-Container (2026.11 auf x86_64, die neueste Version auf ARM). Schlägt etwas f
 
 - `werkzeuge/ha_probe.py`: Start mit einer erfundenen 0.4-Konfiguration, Übernahme, Neustart, Protokoll ohne Fehler.
 - `werkzeuge/ha_browser.py`: Chrome in iPhone-Größe, alle Ansichten und Bereiche, ein Schaltplan schaltet ein Licht,
-  Raum zuordnen, Neuladen und HA-Neustart mit offenem Dashboard. Bildschirmfotos liegen am Lauf als `bilder`.
+  Raum zuordnen, navbar-card mit den Rändern eines iPhones, Handy-Vorschau, Neuladen und HA-Neustart mit offenem
+  Dashboard. Bildschirmfotos liegen am Lauf als `bilder`.
 
 Ohne Release starten: eine der drei Dateien ändern und pushen, oder (sobald der Ablauf auf `main` liegt)
 **Actions → Release → Run workflow**.

@@ -148,7 +148,16 @@ cards:
       - { url: orte,   label: Orte,  icon: mdi:map-marker-multiple }
       - { url: strom,  label: Strom, icon: mdi:flash }   # nur wenn der View existiert
       - { url: waerme, label: Wärme, icon: mdi:fire }    # nur wenn der View existiert
+      - { label: Menü, icon: mdi:menu, tap_action: { action: toggle-menu }, hidden: "[[[ return navbar.isDesktop; ]]]" }
+    mobile: { safe_area: true }   # sonst liegt die Leiste am iPhone unter dem Home-Strich
+  - type: custom:multisite-header-card   # nicht in Subviews
 ```
+
+- **Kopfleiste:** `multisite-header-card` ist unsichtbar und blendet unter 768 px (Grenze von navbar-card) die
+  Kopfleiste von HA aus, solange ihr View offen ist. Dafür gibt es in HA keine Einstellung; die Karte hängt ein
+  `<style>` in `hui-root`. Ändert HA den Aufbau, erscheint nur die Kopfleiste wieder. Subviews behalten sie wegen
+  des Zurück-Pfeils, beim Bearbeiten ist sie ebenfalls da. Der Knopf „Menü“ öffnet die Seitenleiste von HA, der
+  Name des Standorts steht als Überschrift im View. `navbar: false` stellt Kopfleiste und Tabs wieder her.
 
 - Format: `routes` (Pflicht) mit `url`, `icon` oder `image`, `label`, optional `icon_selected`, `badge`,
   `tap_action`, `popup`, `hidden`; daneben `desktop`, `mobile`, `layout`, `styles`, `template`, `haptic`. Die
@@ -159,8 +168,7 @@ cards:
 - Ob die Karte installiert ist, weiß der Rust-Kern nicht. Plan 5.2 („nur wenn installiert“) setzt darum das
   Frontend um: `options.navbar` ist `true`, wenn `navbar-card` definiert ist oder als Dashboard-Ressource
   (`lovelace/resources`, URL enthält `navbar-card`) eingetragen ist; dann wartet die Strategie bis zu 5 s auf
-  die Definition, weil HA Ressourcen lädt, ohne darauf zu warten. Die HA-Tabs bleiben sichtbar; ausblenden
-  lassen sie sich nur per Theme (Doku „Dashboard tweaks“).
+  die Definition, weil HA Ressourcen lädt, ohne darauf zu warten.
 
 ## Festlegungen (nicht im Vertrag)
 

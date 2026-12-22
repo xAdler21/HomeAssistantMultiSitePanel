@@ -3,6 +3,7 @@ import { html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
 import type { Site } from "../../shared/types.ts";
 import { createLabel, createRow, field, group, iconButton, issueBadge, labelOptions, messages, pickList, select, textInput, type PickItem } from "./form.ts";
+import { iconInput } from "./icon-picker.ts";
 import type { SetupPanel } from "./index.ts";
 import { siteIndex, suggestId } from "./logic.ts";
 import { tx } from "./texts.ts";
@@ -122,8 +123,7 @@ function siteForm(p: SetupPanel, i: number) {
         p,
         `${path}.icon`,
         tx(h, "setup.sites.icon"),
-        html`<span class="with-icon"><ha-icon .icon=${site.icon || "mdi:home"}></ha-icon>${textInput(site.icon, (icon) => set({ icon }, `${path}.icon`), "mdi:home")}</span>`,
-        tx(h, "setup.sites.icon_help"),
+        iconInput(h, site.icon, "mdi:home", (icon) => set({ icon })),
       )}
       ${field(p, `${path}.image`, tx(h, "setup.sites.image"), textInput(site.image, (image) => set({ image: image || null }, `${path}.image`)), tx(h, "setup.sites.image_help"))}
     </div>

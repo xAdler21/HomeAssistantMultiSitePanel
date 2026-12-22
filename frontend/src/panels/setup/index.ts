@@ -14,6 +14,7 @@ import {
   type History, type Label, type StoredDraft,
 } from "./logic.ts";
 import { heatingSection } from "./heating/index.ts";
+import { previewDraft } from "./phone.ts";
 import { plansSection } from "./plans/index.ts";
 import { renderPreview, renderSites } from "./sites.ts";
 import { styles } from "./styles.ts";
@@ -54,6 +55,7 @@ export interface SectionDraft {
  * - `render(p)`: Inhalt der Mitte (Lit-Template). `p` ist das Panel: `hass`, `narrow`, `core`, `toast()`,
  *   `requestUpdate()`, Standort-Entwurf `draft`/`edit()`. Eigene Daten hält das Modul selbst.
  * - `preview(p)` (optional): rechte Spalte; `nothing` = keine Vorschau.
+ * - `phone(p)` (optional): View, den die Handy-Vorschau zu diesem Bereich zeigt; ohne ihn keine Handy-Vorschau.
  * - `enter(p)` (optional): beim Öffnen des Bereichs, z. B. Daten laden.
  * - `draft` (optional): eigener Entwurf; ohne ihn gelten Kopfzeile und Strg+S für die Standorte.
  * - `errors(p)` (optional): Zahl der Fehler für die Navigation.
@@ -63,6 +65,7 @@ export interface SectionModule {
   icon: string;
   render(p: SetupPanel): unknown;
   preview?(p: SetupPanel): unknown;
+  phone?(p: SetupPanel): string;
   enter?(p: SetupPanel): void;
   draft?: SectionDraft;
   errors?(p: SetupPanel): number;
@@ -70,9 +73,9 @@ export interface SectionModule {
 }
 
 const SECTIONS = {
-  general: { icon: "mdi:tune-variant", render: renderGeneral, enter: enterGeneral },
-  sites: { icon: "mdi:home-group", render: renderSites, preview: (p) => (p.draft.sites.length ? renderPreview(p) : nothing) },
-  assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign },
+  general: { icon: "mdi:tune-variant", render: renderGeneral, enter: enterGeneral, phone: () => "start" },
+  sites: { icon: "mdi:home-group", render: renderSites, preview: (p) => (p.draft.sites.length ? renderPreview(p) : nothing), phone: (p) => p.draft.sites[Math.min(p.site, p.draft.sites.length - 1)]?.id ?? "start" },
+  assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign, phone: () => "orte" },
   energy: energySection,
   heating: heatingSection,
   plans: plansSection,
@@ -133,6 +136,9 @@ export class SetupPanel extends LitElement {
   private generation = 0;
   private started = false;
   private unsubs: (() => void)[] = [];
+  /** Platz für die Handy-Vorschau neben Navigation und Formular */
+  private wide = matchMedia("(min-width: 1200px)");
+  private resized = () => this.requestUpdate();
   private noteTimer?: ReturnType<typeof setTimeout>;
   private resolveMemo?: { deps: unknown[]; value: Record<string, Resolved> };
 
@@ -180,12 +186,14 @@ export class SetupPanel extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("keydown", this.onKey);
+    this.wide.addEventListener("change", this.resized);
     if (this.hass && !this.started) void this.connect();
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("keydown", this.onKey);
+    this.wide.removeEventListener("change", this.resized);
     this.generation++;
     this.started = false;
     this.unsubs.splice(0).forEach((unsub) => unsub());
@@ -409,6 +417,8 @@ export class SetupPanel extends LitElement {
     const hasErrors = d.hasErrors(this);
     const mod: SectionModule = SECTIONS[this.section];
     const preview = ready && mod.preview ? mod.preview(this) : nothing;
+    const phone = ready && !this.narrow && this.wide.matches ? mod.phone?.(this) : undefined;
+    const aside = phone !== undefined || preview !== nothing;
     const banner = (text: string, actions: unknown) => html`<div class="banner ${this.narrow ? "narrow-banner" : ""}" role="status"><span class="grow">${text}</span>${actions}</div>`;
     return html`
       <header class=${this.narrow ? "narrow" : ""}>
@@ -438,14 +448,18 @@ export class SetupPanel extends LitElement {
               <button class="btn" @click=${() => (this.external = false)}>${tx(h, "setup.dismiss")}</button>`,
           )
         : nothing}
-      <div class="layout ${this.narrow ? "narrow" : ""} ${preview !== nothing ? "with-preview" : ""}">
+      <div class="layout ${this.narrow ? "narrow" : ""} ${aside ? "with-preview" : ""}">
         ${this.renderNav()}
         <main>
           ${ready
             ? html`${this.section === "general" || this.section === "sites" ? this.renderUnplaced() : nothing}${mod.render(this)}`
             : html`<div class="card">${this.failed ? html`<span class="msg error">${tx(h, "setup.load_failed", { message: this.failed })}</span>` : tx(h, "common.loading")}</div>`}
         </main>
-        ${preview !== nothing ? html`<aside>${preview}</aside>` : nothing}
+        ${aside
+          ? html`<aside>
+              ${phone !== undefined ? html`<multisite-phone .hass=${h} .path=${phone} .draft=${previewDraft(this)}></multisite-phone>` : nothing}${preview}
+            </aside>`
+          : nothing}
       </div>
       ${this.note ? html`<div class="toast ${this.note.error ? "error" : ""}" role="status">${this.note.text}</div>` : nothing}
     `;

@@ -437,6 +437,11 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       text: JSON.stringify({ version: core.version(), sites: store.sites, energy: store.energy, automaton: store.circuits, plans: store.plans }, null, 2),
     }),
     [`${PREFIX}import`]: importConfig,
+    "lovelace/dashboards/list": () => [{ id: "zuhause", url_path: "zuhause", title: "Zuhause", mode: "storage" }],
+    "lovelace/config": (msg) => {
+      if (msg.url_path !== "zuhause") throw wsError("config_not_found", "No config found.");
+      return { strategy: { type: "custom:multisite" } };
+    },
     "config/entity_registry/list": () => store.registry.entities.map(entityEntry),
     "config/entity_registry/update": (msg) => {
       const e = entry(store.registry.entities, (x) => x.entity_id === field(msg, "entity_id"), "Entity");

@@ -74,7 +74,7 @@ export const styles = css`
     padding: 16px;
   }
   .layout.with-preview {
-    grid-template-columns: 220px minmax(0, 1fr) 300px;
+    grid-template-columns: 220px minmax(0, 1fr) 320px;
   }
   .layout.narrow {
     grid-template-columns: minmax(0, 1fr);
@@ -90,9 +90,13 @@ export const styles = css`
   aside {
     position: sticky;
     top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px) + 16px);
+    max-height: calc(100vh - var(--safe-area-inset-top, 0px) - var(--header-height, 56px) - 16px);
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
   .narrow aside {
     position: static;
+    max-height: none;
   }
   nav {
     position: sticky;

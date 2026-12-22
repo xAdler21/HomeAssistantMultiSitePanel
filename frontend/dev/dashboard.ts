@@ -42,12 +42,14 @@ class DevDashboard extends LitElement {
     super();
     this.views = [];
     this.error = "";
-    this.current = this.#params.get("view") ?? "";
+    this.current = this.#params.get("view") ?? (location.pathname.endsWith(".html") ? "" : (location.pathname.split("/").pop() ?? ""));
   }
 
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("location-changed", this.#navigated);
+    // in der Handy-Vorschau der Einrichtung: neuer Entwurf (in HA über config-refresh)
+    window.frameElement?.addEventListener("multisite-draft", () => this.hass && void this.#generate(this.hass));
   }
 
   disconnectedCallback(): void {

@@ -9,6 +9,7 @@ import type { Issue } from "../../../shared/types.ts";
 import { apiError, uploadImage, type Plan, type PlanMarker, type PlansConfig } from "../../../shared/ws.ts";
 import { adoptStyles, checkbox, fieldAt } from "../energy/ui.ts";
 import { createRow, issueBadge, messages, select, textInput, type Option } from "../form.ts";
+import { iconInput } from "../icon-picker.ts";
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { entityName, suggestId } from "../logic.ts";
 import { findEntities, groupBySite, newPlan, patchMarker, patchPlan, planIssue } from "./logic.ts";
@@ -319,7 +320,7 @@ function markerForm(p: SetupPanel, cfg: PlansConfig, i: number, k: number, chang
     ${isPlaced(m) ? nothing : html`<span class="msg warning">${tl(h, "setup.plans.unplaced_help")}</span>`}
     <div class="grid2" style="margin-top: 12px">
       ${fieldAt([], tl(h, "setup.plans.marker_name"), textInput(m.name, (name) => set({ name: name || null }, "name"), entityName(h, m.entity_id)), tl(h, "setup.plans.marker_name_help"))}
-      ${fieldAt([], tl(h, "setup.plans.marker_icon"), textInput(m.icon, (icon) => set({ icon: icon || null }, "icon"), "mdi:lamp"), tl(h, "setup.plans.marker_icon_help"))}
+      ${fieldAt([], tl(h, "setup.plans.marker_icon"), iconInput(h, m.icon, "mdi:lamp", (icon) => set({ icon: icon || null })), tl(h, "setup.plans.marker_icon_help"))}
     </div>
     ${checkbox(!!m.draft, (draft) => set({ draft: draft || undefined }), tl(h, "setup.sites.draft"), tl(h, "setup.plans.marker_draft_help"))}
     <button class="btn danger" @click=${remove}><ha-icon icon="mdi:delete-outline"></ha-icon>${tl(h, "setup.plans.marker_delete")}</button>
@@ -375,6 +376,12 @@ function entitySearch(p: SetupPanel, cfg: PlansConfig, i: number) {
 export const plansSection: SectionModule = {
   icon: "mdi:map-outline",
   render: renderPlans,
+  phone: (p) => {
+    const plan = ps(p).hist?.present.plans[ps(p).plan];
+    const site = p.draft.sites.find((s) => s.id === plan?.site);
+    if (!site) return "start";
+    return site.mode === "floors" && plan?.floor && site.floors.includes(plan.floor) ? `${site.id}-${plan.floor}` : site.id;
+  },
   draft: plansDraft,
   received,
   errors: (p) => issues(p).filter((i) => i.level === "error").length,

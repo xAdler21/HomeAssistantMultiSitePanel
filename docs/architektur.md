@@ -361,7 +361,7 @@ frontend/src/
   multisite.ts            Einstieg auf jeder Seite: registriert Strategie + Karten (WASM erst bei Bedarf)
   shared/                 core.ts (WASM), ws.ts, i18n.ts, types.ts, format.ts
   strategy/               ll-strategy-dashboard-multisite
-  cards/                  multisite-site-card, -floor-card, -energy-flow-card, -energy-balance-card, -heating-card, -plan-card
+  cards/                  multisite-site-card, -floor-card, -energy-flow-card, -energy-balance-card, -heating-card, -plan-card, -header-card
   panels/setup/           Einrichtung
   panels/automaton/       Automaton (Lit-Hülle, React-Flow-Insel)
 frontend/dev/             lokale Vorschau mit Mock-hass und erfundenen Demodaten

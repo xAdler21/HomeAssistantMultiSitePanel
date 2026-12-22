@@ -628,12 +628,24 @@ fn navbar() {
         {"url": "start", "label": "Start", "icon": "mdi:home"},
         {"url": "orte", "label": "Orte", "icon": "mdi:map-marker-multiple"},
         {"url": "strom", "label": "Strom", "icon": "mdi:flash"},
-        {"url": "waerme", "label": "Wärme", "icon": "mdi:fire"}
-    ]});
+        {"url": "waerme", "label": "Wärme", "icon": "mdi:fire"},
+        {"label": "Menü", "icon": "mdi:menu", "tap_action": {"action": "toggle-menu"},
+         "hidden": "[[[ return navbar.isDesktop; ]]]"}
+    ], "mobile": {"safe_area": true}});
+    let header = json!({"type": "custom:multisite-header-card"});
     for v in out["views"].as_array().unwrap() {
         let last = v["sections"].as_array().unwrap().last().unwrap();
-        assert_eq!(last["cards"], json!([expected]), "{}", v["path"]);
+        // Subviews behalten die Kopfleiste mit dem Zurück-Pfeil
+        let cards = if v["subview"] == json!(true) {
+            json!([expected])
+        } else {
+            json!([expected, header])
+        };
+        assert_eq!(last["cards"], cards, "{}", v["path"]);
     }
+    // ohne Kopfleiste steht der Name des Standorts im View
+    let site = view(&out, "firma");
+    assert_eq!(site["header"]["card"]["heading"], site["title"]);
     input["energy"] = Value::Null;
     let out = generate(&input);
     let routes = &view(&out, "start")["sections"]
@@ -641,7 +653,7 @@ fn navbar() {
         .unwrap()
         .last()
         .unwrap()["cards"][0]["routes"];
-    assert_eq!(routes.as_array().unwrap().len(), 2);
+    assert_eq!(routes.as_array().unwrap().len(), 3);
     // ohne navbar keine Karte
     assert!(!generate(&self::input()).to_string().contains("navbar-card"));
 }
