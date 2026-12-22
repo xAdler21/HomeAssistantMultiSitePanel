@@ -7,6 +7,8 @@
 //! `rest:<parent>` und stehen als letztes Kind des Elternknotens in der nächsten Ebene; sie bekommen
 //! einen Platz bei jedem Knoten mit Messung (full/partial/estimated) und Kindern im Medium (wie im Fluss
 //! auch an anderen Standorten), damit das Bild nicht springt, wenn der Rest live erscheint.
+//!
+//! `groups` ist dieselbe Topologie als flache Liste fürs Handy: je Verteiler eine Gruppe mit seinen Kindern.
 
 use std::collections::BTreeMap;
 
@@ -31,6 +33,14 @@ pub struct Layout {
     pub nodes: BTreeMap<String, Placed>,
     pub width: f64,
     pub height: f64,
+    pub groups: Vec<Group>,
+}
+
+/// Knoten mit Kindern samt seinen direkten Kindern, der Rest zuletzt. `parent: None`: Knoten ohne Verbindungen.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Group {
+    pub parent: Option<String>,
+    pub nodes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,6 +99,11 @@ pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
         }
     }
 
+    let skip: Vec<bool> = (0..ids.len())
+        .map(|v| v < real && !sub.nodes[v].measurement.is_measured())
+        .collect();
+    let groups = groups(&ids, &rows, &parents, &skip);
+
     let tallest = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut nodes = BTreeMap::new();
     for (l, row) in rows.iter().enumerate() {
@@ -118,7 +133,52 @@ pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
         nodes,
         width,
         height,
+        groups,
     }
+}
+
+/// Gruppen von oben nach unten. Ein Knoten mit mehreren Eltern steht nur beim ersten. Ein ungemessener Startknoten
+/// mit einem einzigen Kind, das selbst verteilt (Netz → Zähler), sagt nichts und fällt weg (`skip`).
+fn groups(
+    ids: &[String],
+    rows: &[Vec<usize>],
+    parents: &[Vec<usize>],
+    skip: &[bool],
+) -> Vec<Group> {
+    let order: Vec<usize> = rows.concat();
+    let mut kids = vec![Vec::new(); ids.len()];
+    let mut roots = Vec::new();
+    for &v in &order {
+        match order.iter().find(|&p| parents[v].contains(p)) {
+            Some(&p) => kids[p].push(v),
+            None => roots.push(v),
+        }
+    }
+    // tiefere Ebenen kommen in `order` nach dem Rest
+    for list in &mut kids {
+        list.sort_by_key(|&v| ids[v].starts_with("rest:"));
+    }
+    let name = |list: &[usize]| list.iter().map(|&v| ids[v].clone()).collect();
+    let (stems, lone): (Vec<usize>, Vec<usize>) = roots.iter().partition(|&&v| !kids[v].is_empty());
+    let mut result = Vec::new();
+    let mut open: Vec<usize> = stems.iter().rev().copied().collect();
+    while let Some(v) = open.pop() {
+        let alone = skip[v] && parents[v].is_empty() && kids[v].len() == 1;
+        if !(alone && !kids[kids[v][0]].is_empty()) {
+            result.push(Group {
+                parent: Some(ids[v].clone()),
+                nodes: name(&kids[v]),
+            });
+        }
+        open.extend(kids[v].iter().rev().filter(|&&k| !kids[k].is_empty()));
+    }
+    if !lone.is_empty() {
+        result.push(Group {
+            parent: None,
+            nodes: name(&lone),
+        });
+    }
+    result
 }
 
 /// Baryzentrum-Durchläufe; `rows` enthält danach die beste gefundene Reihenfolge.
@@ -257,6 +317,37 @@ mod tests {
             "edges": [{"from": "a", "to": "c"}, {"from": "a", "to": "b"}, {"from": "b", "to": "c"}]
         }));
         assert_eq!(layout(&c, &medium("heat")).nodes["c"].layer, 2);
+    }
+
+    #[test]
+    fn groups_list_every_distributor_once() {
+        let c = cfg(json!({
+            "nodes": [{"id": "netz", "medium": "electricity", "kind": "grid"},
+                      {"id": "z", "medium": "electricity", "kind": "meter", "measurement": "full"},
+                      {"id": "a", "medium": "electricity", "kind": "building"},
+                      {"id": "uv", "medium": "electricity", "kind": "distribution"},
+                      {"id": "b", "medium": "electricity", "kind": "consumer"},
+                      {"id": "solo", "medium": "electricity", "kind": "building"}],
+            "edges": [{"from": "netz", "to": "z"}, {"from": "z", "to": "a"}, {"from": "z", "to": "uv"},
+                      {"from": "uv", "to": "b"}, {"from": "z", "to": "b"}]
+        }));
+        let group = |parent: Option<&str>, nodes: &[&str]| Group {
+            parent: parent.map(String::from),
+            nodes: nodes.iter().map(|n| n.to_string()).collect(),
+        };
+        // netz ist ungemessen mit einem Kind: weg; b hängt an z und uv, steht aber nur einmal
+        let l = layout(&c, &medium("electricity"));
+        assert_eq!(l.groups[0].parent.as_deref(), Some("z"));
+        let mut shown: Vec<&str> = l
+            .groups
+            .iter()
+            .flat_map(|g| g.nodes.iter().map(String::as_str))
+            .collect();
+        shown.sort_unstable();
+        assert_eq!(shown, ["a", "b", "rest:z", "solo", "uv"]);
+        assert_eq!(l.groups[0].nodes.last().unwrap(), "rest:z");
+        assert_eq!(l.groups.last().unwrap(), &group(None, &["solo"]));
+        assert!(layout(&c, &medium("heat")).groups.is_empty());
     }
 
     #[test]

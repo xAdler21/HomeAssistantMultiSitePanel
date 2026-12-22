@@ -91,6 +91,8 @@ export class SetupPanel extends LitElement {
     route: { attribute: false },
     panel: { attribute: false },
     section: { state: true },
+    room: { state: true },
+    drawer: { state: true },
     site: { state: true },
     hist: { state: true },
     saved: { state: true },
@@ -111,6 +113,9 @@ export class SetupPanel extends LitElement {
   declare route: unknown;
   declare panel: unknown;
   declare section: Section;
+  /** Handy-Vorschau: Spalte daneben, Spalte mit schmaler Navigation, ausklappbar, kein Platz */
+  declare room: "wide" | "tight" | "drawer" | "none";
+  declare drawer: boolean;
   declare site: number;
   declare hist: History<SitesConfig> | undefined;
   declare saved: SitesConfig | undefined;
@@ -136,9 +141,11 @@ export class SetupPanel extends LitElement {
   private generation = 0;
   private started = false;
   private unsubs: (() => void)[] = [];
-  /** Platz für die Handy-Vorschau neben Navigation und Formular */
-  private wide = matchMedia("(min-width: 1200px)");
-  private resized = () => this.requestUpdate();
+  /** Breite des Panels ohne die Seitenleiste von HA, in Stufen der Aufteilung */
+  private size = new ResizeObserver(([entry]) => {
+    const w = entry.contentRect.width;
+    this.room = w >= 1240 ? "wide" : w >= 980 ? "tight" : w >= 600 ? "drawer" : "none";
+  });
   private noteTimer?: ReturnType<typeof setTimeout>;
   private resolveMemo?: { deps: unknown[]; value: Record<string, Resolved> };
 
@@ -148,6 +155,8 @@ export class SetupPanel extends LitElement {
     super();
     this.narrow = false;
     this.section = "sites";
+    this.room = "none";
+    this.drawer = false;
     this.site = 0;
     this.issues = [];
     this.labels = [];
@@ -186,14 +195,14 @@ export class SetupPanel extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("keydown", this.onKey);
-    this.wide.addEventListener("change", this.resized);
+    this.size.observe(this);
     if (this.hass && !this.started) void this.connect();
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("keydown", this.onKey);
-    this.wide.removeEventListener("change", this.resized);
+    this.size.disconnect();
     this.generation++;
     this.started = false;
     this.unsubs.splice(0).forEach((unsub) => unsub());
@@ -417,8 +426,9 @@ export class SetupPanel extends LitElement {
     const hasErrors = d.hasErrors(this);
     const mod: SectionModule = SECTIONS[this.section];
     const preview = ready && mod.preview ? mod.preview(this) : nothing;
-    const phone = phonePossible && ready && !this.narrow && this.wide.matches ? mod.phone?.(this) : undefined;
-    const aside = phone !== undefined || preview !== nothing;
+    const phone = phonePossible && ready && this.room !== "none" ? mod.phone?.(this) : undefined;
+    const beside = this.room === "wide" || this.room === "tight";
+    const showPhone = phone !== undefined && (beside || this.drawer);
     const banner = (text: string, actions: unknown) => html`<div class="banner ${this.narrow ? "narrow-banner" : ""}" role="status"><span class="grow">${text}</span>${actions}</div>`;
     return html`
       <header class=${this.narrow ? "narrow" : ""}>
@@ -430,6 +440,9 @@ export class SetupPanel extends LitElement {
             >`
           : nothing}
         <span class="grow"></span>
+        ${phone !== undefined && !beside
+          ? html`<button class="btn" aria-pressed=${this.drawer ? "true" : "false"} @click=${() => (this.drawer = !this.drawer)}><ha-icon icon="mdi:cellphone"></ha-icon>${tx(h, "setup.phone.title")}</button>`
+          : nothing}
         ${iconButton("mdi:undo", tx(h, "common.undo"), () => d.undo(this), !d.canUndo(this))}
         ${iconButton("mdi:redo", tx(h, "common.redo"), () => d.redo(this), !d.canRedo(this))}
         <button class="btn primary" ?disabled=${!dirty || d.saving(this) || hasErrors} @click=${() => d.save(this)}>${tx(h, "common.save")}</button>
@@ -448,17 +461,15 @@ export class SetupPanel extends LitElement {
               <button class="btn" @click=${() => (this.external = false)}>${tx(h, "setup.dismiss")}</button>`,
           )
         : nothing}
-      <div class="layout ${this.narrow ? "narrow" : ""} ${aside ? "with-preview" : ""}">
+      <div class="layout ${this.narrow ? "narrow" : ""} ${showPhone && beside ? `with-phone ${this.room}` : ""}">
         ${this.renderNav()}
         <main>
           ${ready
-            ? html`${this.section === "general" || this.section === "sites" ? this.renderUnplaced() : nothing}${mod.render(this)}`
+            ? html`${this.section === "general" || this.section === "sites" ? this.renderUnplaced() : nothing}${mod.render(this)}${preview}`
             : html`<div class="card">${this.failed ? html`<span class="msg error">${tx(h, "setup.load_failed", { message: this.failed })}</span>` : tx(h, "common.loading")}</div>`}
         </main>
-        ${aside
-          ? html`<aside>
-              ${phone !== undefined ? html`<multisite-phone .hass=${h} .path=${phone} .draft=${previewDraft(this)}></multisite-phone>` : nothing}${preview}
-            </aside>`
+        ${showPhone
+          ? html`<aside class=${beside ? "" : "drawer"}><multisite-phone .hass=${h} .path=${phone} .draft=${previewDraft(this)}></multisite-phone></aside>`
           : nothing}
       </div>
       ${this.note ? html`<div class="toast ${this.note.error ? "error" : ""}" role="status">${this.note.text}</div>` : nothing}
@@ -487,7 +498,7 @@ export class SetupPanel extends LitElement {
     return html`<nav>
       ${sections.map(
         (s) => html`<button class="nav-item ${s === this.section ? "active" : ""}" aria-current=${s === this.section ? "page" : nothing} @click=${() => this.goto(s)}>
-          <ha-icon .icon=${SECTIONS[s].icon}></ha-icon><span class="grow">${tx(h, `setup.nav.${s}`)}</span>${pending(s)
+          <ha-icon .icon=${SECTIONS[s].icon} title=${tx(h, `setup.nav.${s}`)}></ha-icon><span class="grow">${tx(h, `setup.nav.${s}`)}</span>${pending(s)
             ? html`<ha-icon icon="mdi:circle-medium" style="color: var(--warning-color, #ffa600)" title=${tx(h, "setup.unsaved")}></ha-icon>`
             : nothing}${errors(s) ? html`<span class="badge">${errors(s)}</span>` : nothing}
         </button>`,

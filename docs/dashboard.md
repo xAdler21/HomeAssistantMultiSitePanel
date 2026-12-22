@@ -149,10 +149,14 @@ cards:
       - { url: strom,  label: Strom, icon: mdi:flash }   # nur wenn der View existiert
       - { url: waerme, label: Wärme, icon: mdi:fire }    # nur wenn der View existiert
       - { label: Menü, icon: mdi:menu, tap_action: { action: toggle-menu }, hidden: "[[[ return navbar.isDesktop; ]]]" }
-    mobile: { safe_area: true }   # sonst liegt die Leiste am iPhone unter dem Home-Strich
+    mobile: { safe_area: true, show_labels: true }
+    layout: { auto_padding: { mobile_px: 48 } }
+    styles: …   # NAVBAR_STYLES in rust/strategy/src/lib.rs
   - type: custom:multisite-header-card   # nicht in Subviews
 ```
 
+- **Aussehen am Handy:** `styles` macht aus der hohen Karte eine flache, durchscheinende Leiste (49 px, am iPhone
+  64 px samt Abstand zum Home-Strich). `safe_area` setzt die Klasse, auf der das aufbaut.
 - **Kopfleiste:** `multisite-header-card` ist unsichtbar und blendet unter 768 px (Grenze von navbar-card) die
   Kopfleiste von HA aus, solange ihr View offen ist. Dafür gibt es in HA keine Einstellung; die Karte hängt ein
   `<style>` in `hui-root`. Ändert HA den Aufbau, erscheint nur die Kopfleiste wieder. Subviews behalten sie wegen

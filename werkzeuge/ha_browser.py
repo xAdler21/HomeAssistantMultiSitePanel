@@ -141,10 +141,15 @@ LAYOUT = """
   const root = ["home-assistant-main", "ha-panel-lovelace", "hui-root"].reduce(
     (el, tag) => el.shadowRoot.querySelector(tag), document.querySelector("home-assistant"));
   const bottoms = [];
+  let bar = 0;
+  let energy = 0;
   const walk = (node) => {
     for (const el of node.querySelectorAll("*")) {
-      if (el.localName === "navbar-card" && el.shadowRoot)
+      if (el.localName.startsWith("multisite-energy-")) energy += el.getBoundingClientRect().height;
+      if (el.localName === "navbar-card" && el.shadowRoot) {
+        bar = Math.max(bar, el.shadowRoot.querySelector(".navbar-card")?.getBoundingClientRect().height ?? 0);
         for (const icon of el.shadowRoot.querySelectorAll("ha-icon")) bottoms.push(icon.getBoundingClientRect().bottom);
+      }
       if (el.shadowRoot) walk(el.shadowRoot);
     }
   };
@@ -152,6 +157,8 @@ LAYOUT = """
   const wide = root.shadowRoot.querySelector("hui-view-container");
   return {
     navbar: Math.max(0, ...bottoms),
+    bar,
+    energy,
     header: root.shadowRoot.querySelector(".header").getBoundingClientRect().height,
     toolbar: root.shadowRoot.querySelector(".toolbar").getBoundingClientRect().height,
     overflow: Math.max(wide.scrollWidth, document.documentElement.scrollWidth) - innerWidth,
@@ -231,6 +238,8 @@ def check_navbar(page: Page, views: list[str], look: Any) -> list[str]:
             problems.append(
                 f"navbar-{view}: Navigationsleiste fehlt oder liegt unter dem Home-Strich: {found}"
             )
+        if found["bar"] > 70:
+            problems.append(f"navbar-{view}: Navigationsleiste zu hoch: {found}")
         if (found["toolbar"] > 0) != subview:
             problems.append(f"navbar-{view}: Kopfleiste falsch (Unteransicht: {subview}): {found}")
         if found["overflow"] > 0:
@@ -239,9 +248,9 @@ def check_navbar(page: Page, views: list[str], look: Any) -> list[str]:
 
 
 def check_phone(page: Page, look: Any) -> list[str]:
-    """Handy-Vorschau am PC: zeigt das Dashboard samt ungespeichertem Namen."""
+    """Handy-Vorschau am PC (neben der Seitenleiste bleiben 1024 px): Dashboard samt ungespeichertem Namen."""
     small = page.viewport_size
-    page.set_viewport_size({"width": 1440, "height": 900})
+    page.set_viewport_size({"width": 1280, "height": 720})
     page.goto(f"{HA}/multisite")
     frame = page.frame_locator("multisite-phone iframe")
     problems = []
@@ -283,6 +292,16 @@ def check_phone(page: Page, look: Any) -> list[str]:
     if not page.locator("multisite-icon-picker").get_by_text("mdi:garage-open", exact=True).count():
         problems.append("Symbolauswahl findet mdi:garage-open nicht")
     look("einrichtung-symbol")
+    # schmales Fenster: das Handy klappt über den Knopf auf
+    page.set_viewport_size({"width": 1000, "height": 720})
+    page.wait_for_timeout(1000)
+    try:
+        page.locator("multisite-setup-panel").get_by_role("button", name="Handy-Vorschau").click(timeout=5000)
+        frame.locator("hui-root").first.wait_for(state="attached", timeout=30000)
+        page.wait_for_timeout(5000)
+    except TimeoutError as err:
+        problems.append(f"Handy-Vorschau im schmalen Fenster: {err}"[:400])
+    look("einrichtung-handy-schmal")
     page.on("dialog", lambda d: d.accept())  # „Ungespeicherte Änderungen“ beim Verlassen
     page.set_viewport_size(small)
     return problems

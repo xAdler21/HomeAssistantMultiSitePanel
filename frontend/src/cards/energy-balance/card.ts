@@ -33,6 +33,8 @@ class BalanceCardContent extends EnergyBase {
   #energy?: EnergyConfig;
   #fetched = 0;
   #seq = 0;
+  /** Tabelle am PC offen, am Handy zugeklappt: die Balken zeigen dort schon dasselbe */
+  #wide = matchMedia("(min-width: 768px)").matches;
 
   constructor() {
     super();
@@ -94,27 +96,30 @@ class BalanceCardContent extends EnergyBase {
     if (config.site && !site) return this.frame(title, message(te(hass, "energy.site_missing", { id: config.site })));
     let body: unknown = message(this.failure ? `${tb(hass, "balance.failed")}: ${this.failure}` : "");
     if (this.result && !this.failure) body = this.#result(this.result, payload.energy.nodes);
-    return this.frame(title, html`${this.#controls()}<div class="result ${this.loading ? "loading" : ""}">${body}</div>`);
+    return this.frame(title, html`${this.#periods()}<div class="result ${this.loading ? "loading" : ""}">${body}</div>`, this.#nav());
   }
 
-  #controls() {
+  #periods() {
+    return html`<div class="periods" role="group">
+      ${PERIODS.map((p) => html`<button class=${p === this.period ? "active" : ""} aria-pressed=${p === this.period} @click=${() => this.#choose(p, 0)}>
+        ${tb(this.hass, `balance.period.${p}`)}
+      </button>`)}
+    </div>`;
+  }
+
+  #nav() {
     const hass = this.hass;
     const range = this.result ? rangeLabel(this.period, this.result.start, this.result.end, langOf(hass), hass?.config.time_zone) : "";
-    return html`<div class="periods" role="group">
-        ${PERIODS.map((p) => html`<button class=${p === this.period ? "active" : ""} aria-pressed=${p === this.period} @click=${() => this.#choose(p, 0)}>
-          ${tb(hass, `balance.period.${p}`)}
-        </button>`)}
-      </div>
-      <div class="nav">
-        <button class="step" title=${tb(hass, "balance.previous")} aria-label=${tb(hass, "balance.previous")} @click=${() => this.#choose(this.period, this.offset - 1)}>
-          <ha-icon icon="mdi:chevron-left"></ha-icon>
-        </button>
-        <span class="range">${range}</span>
-        <button class="step" title=${tb(hass, "balance.next")} aria-label=${tb(hass, "balance.next")} ?disabled=${this.offset >= 0}
-          @click=${() => this.#choose(this.period, Math.min(0, this.offset + 1))}>
-          <ha-icon icon="mdi:chevron-right"></ha-icon>
-        </button>
-      </div>`;
+    return html`<div class="nav">
+      <button class="step" title=${tb(hass, "balance.previous")} aria-label=${tb(hass, "balance.previous")} @click=${() => this.#choose(this.period, this.offset - 1)}>
+        <ha-icon icon="mdi:chevron-left"></ha-icon>
+      </button>
+      <span class="range">${range}</span>
+      <button class="step" title=${tb(hass, "balance.next")} aria-label=${tb(hass, "balance.next")} ?disabled=${this.offset >= 0}
+        @click=${() => this.#choose(this.period, Math.min(0, this.offset + 1))}>
+        <ha-icon icon="mdi:chevron-right"></ha-icon>
+      </button>
+    </div>`;
   }
 
   #choose(period: Period, offset: number) {
@@ -158,14 +163,15 @@ class BalanceCardContent extends EnergyBase {
             </button>`)}
           </div>`
         : nothing}
-      <div class="table">
-        <table>
+      <details ?open=${this.#wide}>
+        <summary>${tb(hass, "balance.table")}</summary>
+        <div class="table"><table>
           <thead><tr><th>${tb(hass, "balance.node")}</th>${columns.map((k) => html`<th>${tb(hass, head[k])}</th>`)}</tr></thead>
           <tbody>
             ${table.map((r) => html`<tr><th scope="row">${r.name}</th>${columns.map((k) => html`<td>${cell(r, k)}</td>`)}</tr>`)}
           </tbody>
-        </table>
-      </div>
+        </table></div>
+      </details>
       ${missing.length ? html`<p class="hint"><ha-icon icon="mdi:alert-outline"></ha-icon>${tb(hass, "balance.incomplete", { names: missing.join(", ") })}</p>` : nothing}
     `;
   }
@@ -179,14 +185,14 @@ class BalanceCardContent extends EnergyBase {
         font-size: var(--ha-font-size-m, 14px); cursor: pointer; }
       .periods button.active { background: var(--card-background-color, #fff); font-weight: var(--ha-font-weight-medium, 500);
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
-      .nav { display: flex; align-items: center; gap: 4px; margin: 4px 0 8px; }
-      .range { flex: 1; text-align: center; font-weight: var(--ha-font-weight-medium, 500); }
+      .nav { display: flex; align-items: center; margin-inline-end: -8px; }
+      .range { text-align: center; font-weight: var(--ha-font-weight-medium, 500); }
       .step { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: 50%;
         background: none; color: var(--primary-text-color); cursor: pointer; }
       .step:disabled { color: var(--disabled-text-color, #bdbdbd); cursor: default; }
       @media (hover: hover) { .step:not(:disabled):hover, .bar:hover { background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); } }
       .result.loading { opacity: 0.5; transition: opacity 0.2s; }
-      .totals { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 8px; }
+      .totals { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 12px 0 8px; }
       .totals div { display: grid; }
       .label { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px); }
       .big { font-size: var(--ha-font-size-xl, 20px); font-weight: var(--ha-font-weight-medium, 500); }
@@ -200,6 +206,10 @@ class BalanceCardContent extends EnergyBase {
       .fill { display: block; height: 100%; border-radius: 4px; background: var(--c); }
       .out .fill { background: var(--energy-solar-color, #ff9800); }
       .rest .fill { background: repeating-linear-gradient(-45deg, var(--secondary-text-color) 0 3px, transparent 3px 6px); opacity: 0.5; }
+      summary { display: flex; align-items: center; min-height: 36px; color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px); cursor: pointer; }
+      summary::before { content: "▸"; margin-inline-end: 6px; }
+      details[open] summary::before { content: "▾"; }
+      summary::-webkit-details-marker { display: none; }
       .table { overflow-x: auto; -webkit-overflow-scrolling: touch; }
       table { width: 100%; border-collapse: collapse; font-size: var(--ha-font-size-s, 12px); font-variant-numeric: tabular-nums; }
       th, td { padding: 6px 4px; text-align: end; white-space: nowrap; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
@@ -207,6 +217,17 @@ class BalanceCardContent extends EnergyBase {
       th:first-child { text-align: start; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; font-weight: var(--ha-font-weight-medium, 500); }
       thead th:first-child { font-weight: normal; }
       tbody tr:last-child > * { border-bottom: 0; }
+      @container (max-width: 420px) {
+        .step { width: 36px; height: 36px; }
+        .range { font-size: 13px; }
+        .periods button { min-height: 34px; }
+        .totals { gap: 4px 16px; margin: 8px 0 4px; }
+        .totals div { display: flex; align-items: baseline; gap: 6px; }
+        .big { font-size: 16px; }
+        .bars { gap: 0; margin-bottom: 0; }
+        .bar { min-height: 34px; padding: 2px 8px; line-height: 18px; }
+        .track { height: 4px; }
+      }
     `,
   ];
 }

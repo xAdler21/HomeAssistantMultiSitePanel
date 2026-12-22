@@ -72,6 +72,11 @@ Knoten mit Messung (full, partial, estimated) und Kindern im Medium (auch an and
 einen Platz `rest:<parent>` in der nächsten Ebene, auch wenn gerade kein Rest erscheint (das Bild springt
 dann nicht). Nach dem Sortieren steht er direkt hinter dem letzten Geschwister in dieser Ebene.
 
+`groups` ist dieselbe Topologie als Liste: je Knoten mit Kindern eine Gruppe, der Rest zuletzt. Ein Knoten mit
+mehreren Eltern steht nur beim ersten, ein ungemessener Startknoten mit einem einzigen verteilenden Kind (Netz →
+Zähler) fällt weg, Knoten ohne Verbindungen stehen in der Gruppe `parent: null`. Karten unter 420 px (Handy)
+zeigen diese Gruppen als Kacheln statt des Bilds; Knoten ohne Messwert stehen darunter in einer Textzeile.
+
 ## Bilanz (`energy_balance`)
 
 - Wie im Fluss zählen Summen nur bei `measurement` full, partial oder estimated; bei none und planned

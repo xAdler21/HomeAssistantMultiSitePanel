@@ -91,6 +91,23 @@ pub struct HeatingSystem {
     pub id: String,
 }
 
+/// navbar-card am Handy wie eine iOS-Leiste: flach, durchscheinend, kleine Beschriftung statt der hohen Karte.
+/// Der Home-Strich braucht nur die unteren 20 der 34 px Rand, die das iPhone meldet.
+const NAVBAR_STYLES: &str = "\
+.navbar.mobile .navbar-card {
+  padding: 5px 4px max(5px, calc(var(--safe-area-inset-bottom, 0px) - 14px)) !important;
+  border-width: 0.5px 0 0 !important;
+  border-radius: 0;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--card-background-color) 80%, transparent);
+  -webkit-backdrop-filter: saturate(1.8) blur(20px);
+  backdrop-filter: saturate(1.8) blur(20px);
+}
+.navbar.mobile .button { height: 25px; background: none; }
+.navbar.mobile .label { font-size: 10px; line-height: 14px; color: var(--secondary-text-color); }
+.navbar.mobile .label.active { color: var(--primary-color); }
+";
+
 /// Überschriften; Namen von Standorten, Etagen und Bereichen kommen aus der Konfiguration bzw. aus HA.
 struct Texts {
     start: &'static str,
@@ -238,8 +255,10 @@ impl<'a> Gen<'a> {
                 json!({"label": t.menu, "icon": "mdi:menu", "tap_action": {"action": "toggle-menu"},
                                "hidden": "[[[ return navbar.isDesktop; ]]]"}),
             );
-            // safe_area: über dem Home-Strich des iPhones statt darunter
-            let navbar = json!({"type": "custom:navbar-card", "routes": routes, "mobile": {"safe_area": true}});
+            // safe_area setzt die Klasse, auf die NAVBAR_STYLES den Abstand zum Home-Strich des iPhones stützt
+            let navbar = json!({"type": "custom:navbar-card", "routes": routes, "styles": NAVBAR_STYLES,
+                                "mobile": {"safe_area": true, "show_labels": true},
+                                "layout": {"auto_padding": {"mobile_px": 48}}});
             for view in &mut views {
                 let mut cards = vec![navbar.clone()];
                 // Subviews behalten die Kopfleiste: dort sitzt der Zurück-Pfeil

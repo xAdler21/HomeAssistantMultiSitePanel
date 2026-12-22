@@ -4,7 +4,7 @@ import { html, css, nothing, svg, type PropertyValues } from "lit";
 import type { EnergyConfig, EnergyNode } from "../../shared/types.ts";
 import { apiError } from "../../shared/ws.ts";
 import { EnergyBase } from "./base.ts";
-import { MEDIUM_COLOR, NODE_H, NODE_W, clip, compact, dotSeconds, edgePath, strokeWidth, type Picture, type Point } from "./geometry.ts";
+import { MEDIUM_COLOR, NODE_H, NODE_W, clip, dotSeconds, edgePath, strokeWidth, type Point } from "./geometry.ts";
 import { te, mediumName } from "./texts.ts";
 import { formatPower, langOf, powerSensors, powerValues, sensorsChanged } from "./units.ts";
 
@@ -13,6 +13,8 @@ interface Layout {
   nodes: Record<string, { x: number; y: number; layer: number }>;
   width: number;
   height: number;
+  /** dieselbe Topologie als Liste fürs Handy */
+  groups: { parent: string | null; nodes: string[] }[];
 }
 interface FlowEdge {
   from: string;
@@ -29,7 +31,7 @@ interface Flow {
 const PAD = 4;
 /** kleinster Maßstab am PC, darunter wird gescrollt */
 const MIN_SCALE = 0.8;
-/** Schmalere Karten (Handy) zeigen das gestauchte Bild ohne Scrollen */
+/** Schmalere Karten (Handy) zeigen die Gruppen statt des Bilds */
 const COMPACT = 420;
 
 class FlowCardContent extends EnergyBase {
@@ -110,7 +112,8 @@ class FlowCardContent extends EnergyBase {
     const layout = this.#layout;
     const flow = this.#flow;
     if (!layout || !flow || !Object.keys(flow.nodes).length) return message(te(hass, "energy.empty"));
-    return this.frame(title, this.#diagram(layout, flow, (this.energy ?? payload.energy).nodes));
+    const { nodes } = this.energy ?? payload.energy;
+    return this.frame(title, this.width > 0 && this.width < COMPACT ? this.#groups(layout, flow, nodes) : this.#diagram(layout, flow, nodes));
   }
 
   #diagram(layout: Layout, flow: Flow, all: EnergyNode[]) {
@@ -121,25 +124,53 @@ class FlowCardContent extends EnergyBase {
       .map((r) => ({ from: r.parent, to: `rest:${r.parent}`, power: r.power, direction: Math.sign(r.power) }));
     const edges = [...flow.edges, ...rests].filter((e) => layout.nodes[e.from] && layout.nodes[e.to]);
     const max = Math.max(1, ...edges.map((e) => Math.abs(e.power ?? 0)));
-    const small = this.width > 0 && this.width < COMPACT;
-    const shown = [...Object.keys(flow.nodes).filter((id) => layout.nodes[id]), ...rests.map((r) => r.to)];
-    const pic: Picture = small
-      ? compact(layout.nodes, shown, this.width - 34 - 2 * PAD) // Rand und Rahmen der Karte
-      : { at: layout.nodes, w: NODE_W, h: NODE_H, width: layout.width, height: layout.height };
-    const [w, h] = [pic.width + 2 * PAD, pic.height + 2 * PAD];
+    const [w, h] = [layout.width + 2 * PAD, layout.height + 2 * PAD];
     const color = MEDIUM_COLOR[this.config?.medium ?? ""] ?? "var(--primary-color)";
-    return html`<div class=${small ? "compact" : "scroll"}>
-      <svg viewBox="${-PAD} ${-PAD} ${w} ${h}" style="--c: ${color}; ${small ? "" : `min-width: ${w * MIN_SCALE}px; `}max-width: ${w * 1.25}px" role="img"
+    return html`<div class="scroll">
+      <svg viewBox="${-PAD} ${-PAD} ${w} ${h}" style="--c: ${color}; min-width: ${w * MIN_SCALE}px; max-width: ${w * 1.25}px" role="img"
         aria-label=${mediumName(this.hass, this.config?.medium ?? "")}>
-        ${edges.map((e) => this.#edge(e, pic, max))}
+        ${edges.map((e) => this.#edge(e, layout, max))}
         ${Object.entries(flow.nodes).map(([id, f]) => {
-          const at = pic.at[id];
+          const at = layout.nodes[id];
           const node = nodes.get(id);
           if (!at || !node) return nothing;
-          return this.#node(pic, at, node.name || id, f.status, this.#value(f.status, f.power, node, lang), node.sensors.power);
+          return this.#node(at, node.name || id, f.status, this.#value(f.status, f.power, node, lang), node.sensors.power);
         })}
-        ${rests.map((r) => this.#node(pic, pic.at[r.to], te(this.hass, "energy.untracked"), "rest", formatPower(r.power ?? 0, lang)))}
+        ${rests.map((r) => this.#node(layout.nodes[r.to], te(this.hass, "energy.untracked"), "rest", formatPower(r.power ?? 0, lang)))}
       </svg>
+    </div>`;
+  }
+
+  /** Handy: je Zähler oder Verteiler eine Zeile, darunter Kacheln mit Messwert. Was keinen hat, steht nur als Text da. */
+  #groups(layout: Layout, flow: Flow, all: EnergyNode[]) {
+    const lang = langOf(this.hass);
+    const nodes = new Map(all.map((n) => [n.id, n]));
+    const rest = new Map(flow.rest.map((r) => [`rest:${r.parent}`, r.power]));
+    const item = (id: string) => {
+      const power = rest.get(id);
+      if (power !== undefined) return { name: te(this.hass, "energy.untracked"), status: "rest", power, value: formatPower(power, lang), sensor: null };
+      const [f, node] = [flow.nodes[id], nodes.get(id)];
+      if (!f || !node) return undefined; // Rest, den es gerade nicht gibt
+      return { name: node.name || id, status: f.status as string, power: f.power, value: this.#value(f.status, f.power, node, lang), sensor: node.sensors.power };
+    };
+    const button = (cls: string, x: NonNullable<ReturnType<typeof item>>) =>
+      html`<button class="${cls} ${x.status} ${(x.power ?? 0) < 0 ? "feeds" : ""}" ?disabled=${!x.sensor} @click=${() => this.moreInfo(x.sensor)}>
+        <span class="name">${x.name}</span><span class="value">${x.value}</span>
+      </button>`;
+    const color = MEDIUM_COLOR[this.config?.medium ?? ""] ?? "var(--primary-color)";
+    return html`<div class="groups" style="--c: ${color}">
+      ${layout.groups.map((g) => {
+        const items = g.nodes.flatMap((id) => item(id) ?? []);
+        const silent = (x: (typeof items)[number]) => x.status === "none" || x.status === "planned" || (x.power === null && !x.sensor);
+        const live = items.filter((x) => !silent(x));
+        const dark = items.filter(silent);
+        const parent = g.parent ? item(g.parent) : undefined;
+        return html`<div class="group">
+          ${parent ? button("parent", parent) : nothing}
+          ${live.length ? html`<div class="tiles">${live.map((x) => button("tile", x))}</div>` : nothing}
+          ${dark.length ? html`<p class="dark">${te(this.hass, "energy.unmeasured", { names: dark.map((x) => x.name).join(", ") })}</p>` : nothing}
+        </div>`;
+      })}
     </div>`;
   }
 
@@ -151,8 +182,8 @@ class FlowCardContent extends EnergyBase {
     return status === "partial" ? `${text} · ${te(this.hass, "energy.status.partial")}` : text;
   }
 
-  #edge(e: FlowEdge, pic: Picture, max: number) {
-    const d = edgePath(pic.at[e.from], pic.at[e.to], pic.w, pic.h);
+  #edge(e: FlowEdge, layout: Layout, max: number) {
+    const d = edgePath(layout.nodes[e.from], layout.nodes[e.to]);
     const width = strokeWidth(e.power, max);
     const moving = e.power !== null && e.direction !== 0;
     return svg`<g class="edge ${e.power === null ? "unknown" : ""}">
@@ -162,7 +193,7 @@ class FlowCardContent extends EnergyBase {
     </g>`;
   }
 
-  #node({ w, h }: Picture, at: Point, name: string, cls: string, value: string, sensor?: string | null) {
+  #node(at: Point, name: string, cls: string, value: string, sensor?: string | null) {
     const open = sensor ? () => this.moreInfo(sensor) : undefined;
     const key = (ev: KeyboardEvent) => {
       if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -172,12 +203,9 @@ class FlowCardContent extends EnergyBase {
     return svg`<g class="node ${cls} ${open ? "tap" : ""}" transform="translate(${at.x} ${at.y})" role=${open ? "button" : nothing}
       tabindex=${open ? 0 : nothing} aria-label="${name}: ${value}" @click=${open ?? nothing} @keydown=${open ? key : nothing}>
       <title>${name}: ${value}</title>
-      <rect width=${w} height=${h} rx=${h < NODE_H ? 8 : 10}></rect>
-      ${h < NODE_H
-        ? svg`<text class="name" x="7" y="16">${clip(name, Math.floor((w - 10) / 5.6))}</text>
-          <text class="value" x="7" y="31">${clip(value, Math.floor((w - 10) / 5.2))}</text>`
-        : svg`<text class="name" x="12" y="26">${clip(name, 20)}</text>
-          <text class="value" x="12" y="47">${clip(value, 22)}</text>`}
+      <rect width=${NODE_W} height=${NODE_H} rx="10"></rect>
+      <text class="name" x="12" y="26">${clip(name, 20)}</text>
+      <text class="value" x="12" y="47">${clip(value, 22)}</text>
     </g>`;
   }
 
@@ -196,7 +224,6 @@ class FlowCardContent extends EnergyBase {
       .node.tap:focus-visible rect { stroke: var(--primary-color); stroke-width: 3px; }
       @media (hover: hover) { .node.tap:hover rect { fill: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, #fff)); } }
       text { font-size: 13px; }
-      .compact text { font-size: 11px; }
       .name { font-weight: var(--ha-font-weight-medium, 500); fill: var(--primary-text-color); }
       .value { fill: var(--secondary-text-color); }
       .rest .name { font-weight: normal; font-style: italic; fill: var(--secondary-text-color); }
@@ -204,6 +231,23 @@ class FlowCardContent extends EnergyBase {
       .unknown .line { stroke: var(--divider-color, #e0e0e0); stroke-opacity: 1; stroke-dasharray: 4 4; }
       .dots { fill: none; stroke: var(--c); stroke-linecap: round; stroke-dasharray: 0 18; animation: flow 1s linear infinite; }
       .dots.rev { animation-direction: reverse; }
+      .groups { display: grid; gap: 12px; }
+      .groups button { border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+      .groups button:not(:disabled) { cursor: pointer; }
+      .groups .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .groups .value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .parent { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; min-height: 28px; padding: 0; font-size: 14px; }
+      .parent .value { font-weight: var(--ha-font-weight-medium, 500); }
+      .parent.none .value, .parent.planned .value, .parent.unavailable .value { color: var(--secondary-text-color); font-weight: normal; }
+      .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+      .groups .tile { display: grid; align-content: center; min-height: 44px; padding: 4px 8px; border-radius: 8px;
+        background: color-mix(in srgb, var(--c) 12%, transparent); font-size: 14px; line-height: 18px; }
+      .tile .name { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+      .tile .value { overflow: hidden; text-overflow: ellipsis; }
+      .groups .rest, .groups .tile.unavailable { background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+      .groups .feeds { background: color-mix(in srgb, var(--energy-solar-color, #ff9800) 18%, transparent); }
+      .groups .parent { background: none; }
+      .dark { margin: 6px 0 0; color: var(--secondary-text-color); font-size: 12px; line-height: 16px; }
       @keyframes flow { to { stroke-dashoffset: -18; } }
       @media (prefers-reduced-motion: reduce) { .dots { animation: none; } }
     `,

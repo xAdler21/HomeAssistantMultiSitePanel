@@ -73,8 +73,30 @@ export const styles = css`
     margin: 0 auto;
     padding: 16px;
   }
-  .layout.with-preview {
-    grid-template-columns: 220px minmax(0, 1fr) 320px;
+  .layout.with-phone {
+    grid-template-columns: 220px minmax(0, 1fr) 360px;
+  }
+  /* wenig Platz: Navigation nur mit Symbolen */
+  .layout.with-phone.tight {
+    grid-template-columns: 52px minmax(0, 1fr) 320px;
+  }
+  .tight .nav-item {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+  .tight .nav-item .grow {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tight .nav-item .badge,
+  .tight .nav-item ha-icon + .grow ~ ha-icon {
+    position: absolute;
+    top: 0;
+    right: 0;
   }
   .layout.narrow {
     grid-template-columns: minmax(0, 1fr);
@@ -90,13 +112,20 @@ export const styles = css`
   aside {
     position: sticky;
     top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px) + 16px);
-    max-height: calc(100vh - var(--safe-area-inset-top, 0px) - var(--header-height, 56px) - 16px);
-    overflow-y: auto;
-    scrollbar-width: thin;
   }
-  .narrow aside {
-    position: static;
-    max-height: none;
+  aside.drawer {
+    position: fixed;
+    z-index: 4;
+    top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px));
+    right: 0;
+    bottom: 0;
+    width: 340px;
+    align-content: start;
+    box-sizing: border-box;
+    padding: 16px;
+    background: var(--primary-background-color);
+    border-inline-start: 1px solid var(--divider-color);
+    box-shadow: -4px 0 16px rgba(0, 0, 0, 0.18);
   }
   nav {
     position: sticky;

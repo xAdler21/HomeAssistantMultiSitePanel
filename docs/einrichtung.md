@@ -31,7 +31,7 @@ Mit **Entwurf** bleibt ein Standort aus dem Dashboard heraus, bis er fertig ist.
 
 Beim **Symbol** tippst du ein Stichwort auf Englisch ein (z. B. `house`, `garage`) und wählst aus der Liste.
 
-Am PC (ab 1200 px Breite) zeigt rechts ein Handy das echte Dashboard mit deinen Änderungen, noch bevor du speicherst.
+Am PC zeigt rechts ein Handy das echte Dashboard mit deinen Änderungen, noch bevor du speicherst. Ist das Fenster dafür zu schmal, öffnest du es oben mit „Handy-Vorschau“.
 Dafür muss das Dashboard aus Schritt 4 schon angelegt sein. In der Companion-App am Mac und iPad gibt es die
 Vorschau nicht, nur im Browser. Schalter im Handy schalten wirklich.
 

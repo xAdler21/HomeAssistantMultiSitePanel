@@ -147,7 +147,7 @@ verworfen und als `dropped_keys` gemeldet (auch `favoriten` und `ausblenden`: 1.
 | `energy_normalize(config)` | `EnergyConfig` | `EnergyConfig` oder Fehler (Zyklen, unbekannte Knoten, Kante auf sich selbst, ungültige/doppelte IDs, Heizanlage ohne Kessel-Knoten); anderes Medium an einer Kante ist nur eine Warnung |
 | `energy_diagnose(config)` | `EnergyConfig` | `[Issue]` (Fehler und Warnungen); scheitert nur an kaputtem JSON. Reicht für die Oberfläche, darum gibt es kein `energy_check` |
 | `energy_flow(config, values, filter)` | `EnergyConfig`, `{node_id: Watt|null}`, `{"medium": str, "site": str|null, "root": str|null}` | `Flow` |
-| `energy_layout(config, filter)` | dito | `{"nodes": {node_id: {"x": f64, "y": f64, "layer": u32}}, "width": f64, "height": f64}`; Hand-Positionen auf x, y ≥ 0 begrenzt |
+| `energy_layout(config, filter)` | dito | `{"nodes": {node_id: {"x": f64, "y": f64, "layer": u32}}, "width": f64, "height": f64, "groups": [{"parent": node_id|null, "nodes": [node_id]}]}`; Hand-Positionen auf x, y ≥ 0 begrenzt |
 | `energy_balance(config, sums, previous, filter)` | `EnergyConfig`, `{node_id: {"in": kWh|null, "out": kWh|null}}` ×2 | `Balance` |
 | `heating_templates()` | – | Vorlagen `ems_esp`, `generic` mit ihren Werten |
 | `ems_suggest(entities)` | `[{"entity_id", "name", "device_name", "unit"}]` | `{"systems": [{"mapping": {key: entity_id}, "circuits": [...], "score": f64}]}` |

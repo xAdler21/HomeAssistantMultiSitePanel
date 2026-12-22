@@ -70,7 +70,7 @@ export class EnergyBase extends LitElement {
   }
 
   static styles: CSSResultGroup = css`
-    :host { display: block; height: 100%; }
+    :host { display: block; height: 100%; container-type: inline-size; }
     .card { box-sizing: border-box; height: 100%; padding: 12px 16px 16px; overflow: hidden; color: var(--primary-text-color);
       background: var(--ha-card-background, var(--card-background-color, #fff));
       border-radius: var(--ha-card-border-radius, 12px);
@@ -82,6 +82,10 @@ export class EnergyBase extends LitElement {
     .hint { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; color: var(--secondary-text-color);
       font-size: var(--ha-font-size-s, 12px); --mdc-icon-size: 18px; }
     .hint ha-icon { color: var(--warning-color, #ffa600); flex: none; }
+    @container (max-width: 420px) {
+      .card { padding: 8px 12px 12px; }
+      .head { min-height: 32px; margin-bottom: 4px; }
+    }
     button { -webkit-tap-highlight-color: transparent; }
     button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   `;

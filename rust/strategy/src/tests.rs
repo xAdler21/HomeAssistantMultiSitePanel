@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use crate::NAVBAR_STYLES;
 use crate::api::strategy_generate;
 
 fn input() -> Value {
@@ -631,7 +632,8 @@ fn navbar() {
         {"url": "waerme", "label": "Wärme", "icon": "mdi:fire"},
         {"label": "Menü", "icon": "mdi:menu", "tap_action": {"action": "toggle-menu"},
          "hidden": "[[[ return navbar.isDesktop; ]]]"}
-    ], "mobile": {"safe_area": true}});
+    ], "styles": NAVBAR_STYLES, "mobile": {"safe_area": true, "show_labels": true},
+       "layout": {"auto_padding": {"mobile_px": 48}}});
     let header = json!({"type": "custom:multisite-header-card"});
     for v in out["views"].as_array().unwrap() {
         let last = v["sections"].as_array().unwrap().last().unwrap();

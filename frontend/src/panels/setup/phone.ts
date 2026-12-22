@@ -46,22 +46,24 @@ class Phone extends LitElement {
     draft: { attribute: false },
     path: {},
     dashboard: { state: true },
-    login: { state: true },
+    problem: { state: true },
     scale: { state: true },
   };
   declare hass: HomeAssistant;
   declare draft: PreviewDraft;
   /** View im Dashboard, passend zum offenen Bereich */
   declare path: string;
-  /** url_path des ersten Dashboards mit der Strategie; null: keins gefunden */
+  /** url_path des ersten Dashboards mit der Strategie; undefined: wird gesucht, null: keins gefunden */
   declare dashboard: string | null | undefined;
-  declare login: boolean;
+  /** warum im Rahmen nichts zu sehen ist */
+  declare problem?: "login" | "blocked" | "slow";
   declare scale: number;
   #src = "";
   /** Seite im Rahmen geladen; vorher lässt sich dort nicht navigieren */
   #ready = false;
   #sent = "";
   #timer?: ReturnType<typeof setTimeout>;
+  #watch?: ReturnType<typeof setTimeout>;
   #resize = () => {
     const top = 56 + 16 + 72; // Kopfzeile, Abstand, Hinweis darunter
     this.scale = Math.min(1, (this.clientWidth || 320) / (WIDTH + 2 * BEZEL), Math.max(0.5, (window.innerHeight - top) / (HEIGHT + 2 * BEZEL)));
@@ -70,7 +72,6 @@ class Phone extends LitElement {
 
   constructor() {
     super();
-    this.login = false;
     this.scale = 0.75;
   }
 
@@ -88,6 +89,7 @@ class Phone extends LitElement {
     this.#observer.disconnect();
     window.removeEventListener("resize", this.#resize);
     clearTimeout(this.#timer);
+    clearTimeout(this.#watch);
   }
 
   async #find(): Promise<void> {
@@ -172,27 +174,43 @@ class Phone extends LitElement {
     }, 250);
   }
 
-  /** Ohne „Angemeldet bleiben“ kennt nur das Hauptfenster die Anmeldung; im Rahmen käme die Anmeldeseite. */
   #loaded = () => {
-    this.login = this.#frame?.contentWindow?.location.pathname.startsWith("/auth/") ?? false;
+    clearTimeout(this.#watch);
+    const page = this.#frame?.contentDocument;
+    // Ohne „Angemeldet bleiben“ kennt nur das Hauptfenster die Anmeldung; im Rahmen käme die Anmeldeseite.
+    // Verbietet ein Proxy vor HA den Rahmen, zeigt der Browser dort eine leere fremde Seite.
+    if (!page) this.problem = "blocked";
+    else if (page.location.pathname.startsWith("/auth/")) this.problem = "login";
+    if (this.problem) return;
     this.#ready = true;
     this.#navigate(); // der Bereich kann inzwischen gewechselt haben
+    this.#watch = setTimeout(() => {
+      if (page?.querySelector("home-assistant") && !this.#root) this.problem = "slow";
+    }, 45_000);
+  };
+
+  #retry = () => {
+    this.problem = undefined;
+    this.dashboard = undefined;
+    this.#ready = false;
+    this.#src = "";
+    void this.#find();
   };
 
   render() {
-    const note = (key: Parameters<typeof tx>[1]) => html`<p class="off">${tx(this.hass, key)}</p>`;
-    if (this.dashboard === undefined) return nothing;
     const [w, h] = [WIDTH + 2 * BEZEL, HEIGHT + 2 * BEZEL];
+    const note = (key: Parameters<typeof tx>[1], retry = true) =>
+      html`<div class="off"><p>${tx(this.hass, key)}</p>${retry ? html`<button @click=${this.#retry}>${tx(this.hass, "setup.phone.retry")}</button>` : nothing}</div>`;
+    const screen = () => {
+      if (this.dashboard === undefined) return note("setup.phone.search", false);
+      if (this.dashboard === null) return note("setup.phone.no_dashboard");
+      if (this.problem) return note(`setup.phone.${this.problem}`);
+      return html`<iframe name="ha-main-window" title=${tx(this.hass, "setup.phone.title")} .multisiteDraft=${this.draft} src=${this.#src} @load=${this.#loaded}></iframe>`;
+    };
     return html`<div class="box" style="width: ${w * this.scale}px; height: ${h * this.scale}px">
-        <div class="phone" style="width: ${w}px; height: ${h}px; transform: scale(${this.scale})">
-          ${this.dashboard === null
-            ? note("setup.phone.no_dashboard")
-            : this.login
-              ? note("setup.phone.login")
-              : html`<iframe name="ha-main-window" title=${tx(this.hass, "setup.phone.title")} .multisiteDraft=${this.draft} src=${this.#src} @load=${this.#loaded}></iframe>`}
-        </div>
+        <div class="phone" style="width: ${w}px; height: ${h}px; transform: scale(${this.scale})">${screen()}</div>
       </div>
-      <p>${tx(this.hass, "setup.phone.help")}</p>`;
+      <p class="help">${tx(this.hass, "setup.phone.help")}</p>`;
   }
 
   static styles = css`
@@ -200,8 +218,9 @@ class Phone extends LitElement {
     .box { margin: 0 auto; }
     .phone { box-sizing: border-box; padding: 10px; border-radius: 54px; background: #0b0d0c; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28); transform-origin: 0 0; }
     iframe, .off { display: block; box-sizing: border-box; width: 100%; height: 100%; border: 0; border-radius: 44px; background: var(--primary-background-color); }
-    .off { display: grid; place-items: center; margin: 0; padding: 32px; color: var(--primary-text-color); font-size: 18px; line-height: 1.5; }
-    p { margin: 8px 0 0; color: var(--secondary-text-color); font-size: 12px; text-align: center; }
+    .off { display: grid; place-content: center; justify-items: center; gap: 16px; padding: 32px; text-align: center; color: var(--primary-text-color); font-size: 18px; line-height: 1.5; }
+    .off button { min-height: 48px; padding: 0 24px; border: 0; border-radius: 24px; background: var(--primary-color); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+    .help { margin: 8px 0 0; color: var(--secondary-text-color); font-size: 12px; text-align: center; }
   `;
 }
 
