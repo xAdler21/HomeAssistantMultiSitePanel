@@ -259,3 +259,34 @@ async def test_repair_cleared_on_save(hass: HomeAssistant, hass_ws_client: WebSo
     assert ir.async_get(hass).async_get_issue(DOMAIN, "automaton_hof") is not None
     assert (await _save(client, {**HOF, "name": "Hoflicht neu"}))["success"]
     assert ir.async_get(hass).async_get_issue(DOMAIN, "automaton_hof") is None
+
+
+async def _next_values(client: Any) -> dict[str, Any]:
+    """Nächste Live-Werte; Einträge fürs Log dazwischen überspringen."""
+    while "values" not in (event := (await client.receive_json(timeout=10))["event"]):
+        pass
+    values: dict[str, Any] = event["values"]
+    return values
+
+
+async def test_reload_saves_state_and_keeps_live_values(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_storage: dict[str, Any]
+) -> None:
+    """„Neu laden“ schreibt den Zustand sofort; eine offene Seite bekommt weiter Live-Werte."""
+    hass.states.async_set("binary_sensor.tor", "off")
+    async_mock_service(hass, "homeassistant", "turn_on")
+    async_mock_service(hass, "homeassistant", "turn_off")
+    entry = await _setup(hass)
+    client = await hass_ws_client(hass)
+    assert (await _save(client, HOF))["success"]
+    await client.send_json_auto_id({"type": "multisite_panel/automaton/subscribe", "circuit_id": "hof"})
+    assert (await client.receive_json())["success"]
+    assert "values" in (await client.receive_json())["event"]
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass_storage[f"{DOMAIN}.automaton_state"]["data"]["snapshot"]
+    assert (await _next_values(client))["nodes"]["licht"] is False
+    hass.states.async_set("binary_sensor.tor", "on")
+    await hass.async_block_till_done()
+    assert (await _next_values(client))["nodes"]["licht"] is True

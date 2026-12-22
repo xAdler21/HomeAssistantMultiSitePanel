@@ -601,7 +601,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     themes: { darkMode: dark, theme: "default", themes: {} },
     selectedTheme: null,
     panels: {},
-    connection: { subscribeMessage },
+    connection: { subscribeMessage, addEventListener: () => {}, removeEventListener: () => {} },
     callWS,
     callService,
     localize: () => "",

@@ -3,6 +3,8 @@
 Version 1.0 ist ein Neubau. Die Integration heißt weiter `multisite_panel`, darum bleibt die Installation
 über den Marketplace erhalten und die Einrichtung (Config Entry) wird weiterverwendet.
 
+Vor dem Update ein Backup machen: **Einstellungen → System → Backups**. Damit kommst du am einfachsten zurück.
+
 ## Was passiert beim ersten Start
 
 1. Die Integration liest die alte Konfiguration aus `.storage/multisite_panel.config` und übernimmt sie
@@ -29,7 +31,7 @@ Version 1.0 ist ein Neubau. Die Integration heißt weiter `multisite_panel`, dar
    markiert. Sensoren zuordnen und das Häkchen „geprüft“ setzen.
 4. **Lagepläne prüfen:** **Multi-Site → Lagepläne**. Pläne ohne Standort erscheinen nirgends im Dashboard.
 5. **Dashboard anlegen:** **Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von
-   Grund auf**, öffnen, **Bearbeiten → Rohdaten-Konfigurationseditor** und eintragen:
+   Grund auf**, öffnen, **Bearbeiten → Raw-Konfigurationseditor** und eintragen:
    ```yaml
    strategy:
      type: custom:multisite
@@ -41,6 +43,9 @@ Version 1.0 ist ein Neubau. Die Integration heißt weiter `multisite_panel`, dar
 
 ## Zurück zu 0.4
 
-Im Marketplace die Version `v0.4.0` installieren und HA neu starten. Die alte Datei
+Am einfachsten das Backup von vor dem Umstieg wiederherstellen. Ohne Backup: den Ordner
+`custom_components/multisite_panel` löschen, durch den gleichnamigen aus dem
+[Tag v0.4.0](https://github.com/xAdler21/HomeAssistantMultiSitePanel/tree/v0.4.0) ersetzen und HA neu starten
+(der Marketplace bietet 0.4.0 nicht an, weil es dafür kein Release gibt). Die alte Datei
 `.storage/multisite_panel.config` ist unverändert; die neuen Stores (`multisite_panel.sites`, `.energy`,
 `.automaton`, `.automaton_state`, `.plans`) werden von 0.4 ignoriert.

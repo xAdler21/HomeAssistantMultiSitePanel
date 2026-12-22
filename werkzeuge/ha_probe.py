@@ -57,10 +57,8 @@ def main(package: str, image: str) -> None:
     config = Path(tempfile.mkdtemp())
     (config / ".storage").mkdir()
     shutil.copytree(package, config / "custom_components" / "multisite_panel")
-    (config / "configuration.yaml").write_text(
-        "frontend:\nconfig:\nlogger:\n  default: info\n  logs:\n    custom_components.multisite_panel: debug\n",
-        encoding="utf-8",
-    )
+    logger = "logger:\n  default: warning\n  logs:\n    custom_components.multisite_panel: debug\n"
+    (config / "configuration.yaml").write_text("frontend:\nconfig:\n" + logger, encoding="utf-8")
     store(config, "core.config_entries", 5, {"entries": [ENTRY]})
     old = json.loads((ROOT / "rust/sites/tests/fixtures/v04_beispiel.json").read_text(encoding="utf-8"))
     store(config, "multisite_panel.config", 1, {"config": old})

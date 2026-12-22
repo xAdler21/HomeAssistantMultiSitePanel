@@ -61,12 +61,12 @@ async def ws_config_subscribe(
     """Gesamtkonfiguration sofort und nach jedem Speichern."""
 
     @callback
-    def forward() -> None:
-        connection.send_message(websocket_api.event_message(msg["id"], _config_payload(data)))
+    def forward(current: MultisiteData) -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], _config_payload(current)))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_CONFIG_UPDATED, forward)
     connection.send_result(msg["id"])
-    forward()
+    forward(data)
 
 
 @websocket_api.require_admin
@@ -93,7 +93,7 @@ async def ws_energy_save(
     normalized: dict[str, Any] = call(data.core.energy_normalize, msg["config"])
     await data.stores.energy.async_save(normalized)
     data.energy = normalized
-    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED)
+    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED, data)
     connection.send_result(msg["id"], {"config": normalized})
 
 
@@ -212,7 +212,7 @@ async def ws_import(
             await data.automaton.async_save_circuit(circuit)
         except CoreError as err:
             issues.extend(err.issues)
-    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED)
+    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED, data)
     connection.send_result(msg["id"], {"issues": issues})
 
 

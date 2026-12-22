@@ -11,14 +11,15 @@ from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from .automaton import AutomatonRuntime
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_CONFIG_UPDATED
 from .core import load_core
 from .data import MultisiteConfigEntry, MultisiteData
 from .frontend import async_register_frontend, async_register_static
@@ -47,7 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MultisiteConfigEntry) ->
     try:
         core = await hass.async_add_import_executor_job(load_core)
     except ImportError as err:
-        raise ConfigEntryNotReady(f"Rust-Kern fehlt: {err}") from err
+        raise ConfigEntryError(f"Rust-Kern fehlt: {err}") from err
     _LOGGER.debug("Rust-Kern %s geladen", core.__version__)
 
     stores = Stores(hass)
@@ -67,6 +68,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MultisiteConfigEntry) ->
     data.automaton = AutomatonRuntime(hass, core, stores)
     data.unload.append(await data.automaton.async_setup())
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Nach „Neu laden“: noch offene Seiten bekommen den neuen Stand
+    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED, data)
     return True
 
 
@@ -75,4 +78,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: MultisiteConfigEntry) -
         return False
     for undo in reversed(entry.runtime_data.unload):
         undo()
+    # Sofort schreiben: nach „Neu laden“ liest das neue Setup den Zustand gleich wieder ein
+    await entry.runtime_data.automaton.async_persist_state()
     return True

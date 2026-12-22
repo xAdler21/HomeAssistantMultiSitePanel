@@ -19,17 +19,17 @@ jobs:
     strategy:
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2, dir: musllinux_x86_64 }
-          - { target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2, dir: musllinux_aarch64 }
-          - { target: x86_64-unknown-linux-gnu, manylinux: "2_28", dir: manylinux_x86_64 }
-          - { target: aarch64-unknown-linux-gnu, manylinux: "2_28", dir: manylinux_aarch64 }
+          - { target: x86_64-unknown-linux-musl, compat: musllinux_1_2, dir: musllinux_x86_64 }
+          - { target: aarch64-unknown-linux-musl, compat: musllinux_1_2, dir: musllinux_aarch64 }
+          - { target: x86_64-unknown-linux-gnu, compat: manylinux_2_28, dir: manylinux_x86_64 }
+          - { target: aarch64-unknown-linux-gnu, compat: manylinux_2_28, dir: manylinux_aarch64 }
     steps:
       - uses: actions/checkout@v6
-      - uses: PyO3/maturin-action@v1
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
-          args: --release --strip -m rust/py/Cargo.toml -o wheels -i python3.13
+          targets: ${{ matrix.target }}
+      # zig wie in werkzeuge/deploy.ps1: ohne Abhängigkeit von libgcc_s, die im HA-Container fehlt
+      - run: pipx run --spec "maturin[zig]>=1.9,<2" maturin build --release --strip --zig --target ${{ matrix.target }} --compatibility ${{ matrix.compat }} -m rust/py/Cargo.toml -i 3.13 -o wheels
       - name: Modul aus dem Wheel holen
         run: |
           mkdir -p native/${{ matrix.dir }}

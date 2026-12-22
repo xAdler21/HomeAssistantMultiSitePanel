@@ -111,7 +111,7 @@ async def async_save_plans(hass: HomeAssistant, data: MultisiteData, plans: Any)
     before = {p["image"] for p in data.plans if p.get("image")}
     await data.stores.plans.async_save({"plans": normalized})
     data.plans = normalized
-    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED)
+    async_dispatcher_send(hass, SIGNAL_CONFIG_UPDATED, data)
     used = {p["image"] for p in normalized if p.get("image")}
     used |= {s["image"] for s in data.sites.get("sites", []) if s.get("image")}
     used |= await async_v04_images(hass)

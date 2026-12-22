@@ -105,6 +105,7 @@ async def _async_import_v04(hass: HomeAssistant, core: ModuleType) -> dict[str, 
         DOMAIN,
         "import_v04",
         is_fixable=False,
+        is_persistent=True,  # die Übernahme läuft nur einmal, die Liste soll Neustarts überstehen
         severity=ir.IssueSeverity.WARNING,
         translation_key="import_v04",
         translation_placeholders={

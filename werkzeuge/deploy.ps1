@@ -12,6 +12,7 @@ $cache = 'C:\Users\User\.cache\multisite'
 $venv = Join-Path $cache 'venv\Scripts'
 $paket = Join-Path $cache 'paket'
 $ordner = Join-Path $paket 'multisite_panel'
+Set-Location $repo # hier liegt .cargo\config.toml mit dem Build-Ordner auf C:
 
 Push-Location (Join-Path $repo 'frontend')
 npm run build
@@ -27,17 +28,19 @@ foreach ($z in @(@('x86_64-unknown-linux-musl', 'musllinux_x86_64'), @('aarch64-
   if (Test-Path $wheels) { Remove-Item -Recurse -Force $wheels }
   & (Join-Path $venv 'maturin.exe') build -q --release --strip -m (Join-Path $repo 'rust\py\Cargo.toml') --target $z[0] --zig -i 3.13 -o $wheels
   if ($LASTEXITCODE) { throw "Rust-Kern für $($z[1]) fehlgeschlagen" }
-  $ziel = Join-Path $ordner "native\$($z[1])"
-  New-Item -ItemType Directory -Force $ziel | Out-Null
+  $native = Join-Path $ordner "native\$($z[1])"
+  New-Item -ItemType Directory -Force $native | Out-Null
   $whl = Get-ChildItem $wheels -Filter *.whl | Select-Object -First 1
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $zip = [System.IO.Compression.ZipFile]::OpenRead($whl.FullName)
   $so = $zip.Entries | Where-Object { $_.FullName -like 'multisite_core/*.so' } | Select-Object -First 1
-  [System.IO.Compression.ZipFileExtensions]::ExtractToFile($so, (Join-Path $ziel 'multisite_core.abi3.so'), $true)
+  [System.IO.Compression.ZipFileExtensions]::ExtractToFile($so, (Join-Path $native 'multisite_core.abi3.so'), $true)
   $zip.Dispose()
 }
 
-Compress-Archive -Path (Join-Path $ordner '*') -DestinationPath (Join-Path $paket 'multisite_panel.zip') -Force
+# tar statt Compress-Archive: das schreibt \ in die Pfade, Linux macht daraus Dateinamen statt Ordner
+& "$env:SystemRoot\System32\tar.exe" -a -c -f (Join-Path $paket 'multisite_panel.zip') -C $ordner (Get-ChildItem $ordner -Name)
+if ($LASTEXITCODE) { throw 'ZIP fehlgeschlagen' }
 $version = (Get-Content (Join-Path $ordner 'manifest.json') -Raw | ConvertFrom-Json).version
 Write-Output "Paket $version liegt in $paket"
 

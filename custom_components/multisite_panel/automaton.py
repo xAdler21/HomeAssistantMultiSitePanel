@@ -30,6 +30,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time, async_tra
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
 from .corecall import CoreError, call
@@ -67,6 +68,9 @@ def _referenced_entities(value: Any) -> set[str]:
     return set()
 
 
+LISTENERS: HassKey[dict[str, set[Callable[[dict[str, Any]], None]]]] = HassKey(f"{DOMAIN}_listeners")
+
+
 class AutomatonRuntime:
     """Eine Engine für alle Schaltpläne."""
 
@@ -78,7 +82,9 @@ class AutomatonRuntime:
         self.circuits: dict[str, dict[str, Any]] = {}
         self.logs: dict[str, deque[dict[str, Any]]] = {}
         self.outputs: dict[str, dict[str, bool]] = {}
-        self.listeners: dict[str, set[Callable[[dict[str, Any]], None]]] = {}
+        # Überlebt „Neu laden“ der Integration, damit offene Seiten weiter Live-Werte bekommen
+        self.listeners = hass.data.setdefault(LISTENERS, {})
+        self._save_pending = False
         self._unsub_states: CALLBACK_TYPE | None = None
         self._unsub_timer: CALLBACK_TYPE | None = None
         self._watched: list[str] = []
@@ -132,8 +138,6 @@ class AutomatonRuntime:
                 unsub()
         self._unsub_states = self._unsub_timer = None
         self._watched = []  # nach einem Neustart der Engine neu abonnieren
-        if self.engine is not None:
-            self._save_state()
 
     # --- Änderungen an Schaltplänen -----------------------------------------------------------
 
@@ -356,13 +360,19 @@ class AutomatonRuntime:
 
     @callback
     def _save_state(self) -> None:
-        if self.engine is None:
+        # Ein geplantes Schreiben nicht weiter hinausschieben, sonst veraltet die Datei bei vielen Änderungen
+        if self.engine is None or self._save_pending:
             return
-        engine = self.engine
-        self.stores.automaton_state.async_delay_save(
-            lambda: {
-                "snapshot": json.loads(engine.snapshot()),
-                "logs": {cid: list(entries)[-LOG_PERSIST:] for cid, entries in self.logs.items()},
-            },
-            10,
-        )
+        self._save_pending = True
+        self.stores.automaton_state.async_delay_save(self._state_data, 10)
+
+    async def async_persist_state(self) -> None:
+        if self.engine is not None:
+            await self.stores.automaton_state.async_save(self._state_data())
+
+    def _state_data(self) -> dict[str, Any]:
+        self._save_pending = False
+        return {
+            "snapshot": json.loads(self.engine.snapshot()),
+            "logs": {cid: list(entries)[-LOG_PERSIST:] for cid, entries in self.logs.items()},
+        }

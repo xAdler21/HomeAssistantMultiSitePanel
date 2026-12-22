@@ -49,7 +49,7 @@ Home Assistant.
 ## 4. Dashboard anlegen
 
 **Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von Grund auf**. Das Dashboard öffnen,
-**Bearbeiten → Rohdaten-Konfigurationseditor** und den Inhalt ersetzen durch:
+**Bearbeiten → Raw-Konfigurationseditor** und den Inhalt ersetzen durch:
 
 ```yaml
 strategy:

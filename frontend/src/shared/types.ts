@@ -110,7 +110,9 @@ export interface HomeAssistant {
   locale?: { language: string };
   config: { time_zone: string; latitude: number; longitude: number; elevation: number };
   connection: {
-    subscribeMessage<T>(callback: (msg: T) => void, msg: Record<string, unknown>): Promise<() => void>;
+    subscribeMessage<T>(callback: (msg: T) => void, msg: Record<string, unknown>, options?: { resubscribe?: boolean }): Promise<() => void>;
+    addEventListener(type: "ready", listener: () => void): void;
+    removeEventListener(type: "ready", listener: () => void): void;
   };
   callWS<T>(msg: Record<string, unknown>): Promise<T>;
   callService(domain: string, service: string, data?: Record<string, unknown>, target?: Record<string, unknown>): Promise<unknown>;

@@ -29,14 +29,17 @@ export function watchConfig(hass: HomeAssistant, listener: Listener): () => void
   if (live?.connection !== hass.connection) {
     const state: NonNullable<typeof live> = { connection: hass.connection, listeners: new Set() };
     const notify = () => state.listeners.forEach((l) => l(state.payload, state.error));
-    subscribeConfig(hass, (payload) => {
-      state.payload = payload;
-      state.error = undefined;
-      notify();
-    }).catch((err: unknown) => {
-      state.error = err;
-      notify();
-    });
+    const open = () =>
+      void subscribeConfig(hass, (payload) => {
+        state.payload = payload;
+        state.error = undefined;
+        notify();
+      }).catch((err: unknown) => {
+        state.error = err;
+        notify();
+        setTimeout(() => live === state && open(), 5000); // z. B. HA startet noch
+      });
+    open();
     live = state;
   }
   const state = live;

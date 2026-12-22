@@ -11,6 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.multisite_panel.const import DOMAIN
+from custom_components.multisite_panel.sites import async_save_sites
 
 SITES: dict[str, Any] = {
     "sites": [{"id": "lindenstrasse", "name": "Lindenstraße 4", "floors": ["eg"], "areas": ["hof"]}],
@@ -130,3 +131,39 @@ async def test_import_export_without_sites_is_rejected(
     assert not result["success"]
     assert result["error"]["code"] == "invalid_format"
     assert hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data.sites["sites"]
+
+
+async def test_reload_keeps_open_pages(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """Nach „Neu laden“ der Integration bekommen offene Seiten den neuen Stand, nicht den alten."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "multisite_panel/config/subscribe"})
+    assert (await client.receive_json())["success"]
+    assert (await client.receive_json())["event"]["sites"]["sites"] == []
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert (await client.receive_json())["event"]["sites"]["sites"] == []
+    await async_save_sites(hass, entry.runtime_data, {"sites": [{"id": "nord", "name": "Nord"}]})
+    assert [s["id"] for s in (await client.receive_json())["event"]["sites"]["sites"]] == ["nord"]
+
+
+async def test_own_labels_stay(hass: HomeAssistant) -> None:
+    """Ein selbst angelegtes Label „Standort …“ gehört nicht der Integration."""
+    labels = lr.async_get(hass)
+    own = labels.async_create("Standort Nord")
+    assert own.label_id == "standort_nord"
+    areas = ar.async_get(hass)
+    area = areas.async_create("Hof", labels={own.label_id})
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    site = {"id": "sued", "name": "Süd", "areas": [area.id]}
+    await async_save_sites(hass, entry.runtime_data, {"sites": [site]})
+    assert areas.async_get_area(area.id).labels == {"standort_nord", "standort_sued"}
+    await async_save_sites(hass, entry.runtime_data, {"sites": []})
+    assert areas.async_get_area(area.id).labels == {"standort_nord"}
+    assert labels.async_get_label("standort_nord") is not None
+    assert labels.async_get_label("standort_sued") is None

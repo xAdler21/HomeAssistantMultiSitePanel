@@ -1,8 +1,43 @@
 // Websocket-Befehle der Integration (Präfix multisite_panel/), siehe docs/architektur.md 3.
 import type { ApiError, ConfigPayload, EnergyConfig, HomeAssistant, Issue, SitesConfig } from "./types.ts";
 
+/** Abo, das einen Neustart von HA übersteht. HA nimmt Verbindungen an, bevor die Integration geladen ist; das eingebaute
+ *  Neu-Abonnieren schlägt dann fehl und versucht es nicht noch einmal. Das erste Abonnieren meldet Fehler dem Aufrufer. */
+export async function subscribe<T>(hass: HomeAssistant, onChange: (msg: T) => void, msg: Record<string, unknown>, wait = 5000): Promise<() => void> {
+  const { connection } = hass;
+  let unsub: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let round = 0; // jede neue Verbindung und das Abmelden machen ältere Versuche ungültig
+  const open = async () => {
+    const mine = round;
+    const u = await connection.subscribeMessage<T>(onChange, msg, { resubscribe: false });
+    if (mine === round) unsub = u;
+    else void u();
+  };
+  const retry = () => {
+    const mine = round;
+    open().catch(() => {
+      if (mine === round) timer = setTimeout(retry, wait);
+    });
+  };
+  const ready = () => {
+    round++;
+    clearTimeout(timer);
+    unsub = undefined; // gehörte zur alten Verbindung
+    retry();
+  };
+  await open();
+  connection.addEventListener("ready", ready);
+  return () => {
+    round++;
+    clearTimeout(timer);
+    connection.removeEventListener("ready", ready);
+    unsub?.();
+  };
+}
+
 export const subscribeConfig = (hass: HomeAssistant, onChange: (payload: ConfigPayload) => void): Promise<() => void> =>
-  hass.connection.subscribeMessage<ConfigPayload>(onChange, { type: "multisite_panel/config/subscribe" });
+  subscribe(hass, onChange, { type: "multisite_panel/config/subscribe" });
 
 /** Label-Register geändert (das Ereignis nennt nur die ID, neu laden macht der Aufrufer); wie subscribeEvents in HA. */
 export const subscribeLabels = (hass: HomeAssistant, onChange: () => void): Promise<() => void> =>
