@@ -201,6 +201,10 @@ def run(page: Page, shots: Path) -> list[str]:
                 problems.append(f"Konsole auf {page.url}: {message.text[:400]}")
 
     page.on("console", console)
+    # Abgelehnte Promises mit einfachem Objekt meldet pageerror nur als „Object“: Inhalt in die Konsole schreiben
+    page.add_init_script("""addEventListener("unhandledrejection", ({ reason }) => {
+      if (!(reason instanceof Error)) console.error("Abgelehnt:", JSON.stringify(reason));
+    })""")
 
     def visit(path: str, name: str, own: bool = True) -> dict[str, Any]:
         page.goto(HA + path)

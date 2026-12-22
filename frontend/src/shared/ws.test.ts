@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import type { HomeAssistant } from "./types.ts";
 import assert from "node:assert/strict";
-import { apiError, subscribe } from "./ws.ts";
+import { apiError, subscribe, subscribeLabels } from "./ws.ts";
 
 test("Fehler des Kerns werden gelesen", () => {
   const err = apiError(new Error(JSON.stringify({ code: "invalid", message: "1 Fehler", issues: [{ level: "error", code: "x", path: "", message: "m" }] })));
@@ -47,4 +47,21 @@ test("Abo übersteht einen Neustart von HA, bei dem die Integration erst später
 
   loaded = false;
   await assert.rejects(subscribe(hass, () => {}, { type: "x" }, 1));
+});
+
+test("Abmelden bei abgerissener Verbindung bleibt still", async () => {
+  const unhandled: unknown[] = [];
+  const note = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", note);
+  const connection = {
+    subscribeMessage: async () => () => Promise.reject({ code: "connection_lost" }),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const hass = { connection } as unknown as HomeAssistant;
+  (await subscribe(hass, () => {}, { type: "x" }))();
+  (await subscribeLabels(hass, () => {}))();
+  await tick();
+  process.off("unhandledRejection", note);
+  assert.deepEqual(unhandled, []);
 });

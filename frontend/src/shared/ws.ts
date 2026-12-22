@@ -1,6 +1,9 @@
 // Websocket-Befehle der Integration (Präfix multisite_panel/), siehe docs/architektur.md 3.
 import type { ApiError, ConfigPayload, EnergyConfig, HomeAssistant, Issue, SitesConfig } from "./types.ts";
 
+/** Abmelden schickt HA einen Befehl; reißt die Verbindung dabei ab, lehnt HA ihn ab. Das Abo ist dann ohnehin weg. */
+const close = (unsub: () => unknown): void => void Promise.resolve(unsub()).catch(() => undefined);
+
 /** Abo, das einen Neustart von HA übersteht. HA nimmt Verbindungen an, bevor die Integration geladen ist; das eingebaute
  *  Neu-Abonnieren schlägt dann fehl und versucht es nicht noch einmal. Das erste Abonnieren meldet Fehler dem Aufrufer. */
 export async function subscribe<T>(hass: HomeAssistant, onChange: (msg: T) => void, msg: Record<string, unknown>, wait = 5000): Promise<() => void> {
@@ -12,7 +15,7 @@ export async function subscribe<T>(hass: HomeAssistant, onChange: (msg: T) => vo
     const mine = round;
     const u = await connection.subscribeMessage<T>(onChange, msg, { resubscribe: false });
     if (mine === round) unsub = u;
-    else void u();
+    else close(u);
   };
   const retry = () => {
     const mine = round;
@@ -32,7 +35,7 @@ export async function subscribe<T>(hass: HomeAssistant, onChange: (msg: T) => vo
     round++;
     clearTimeout(timer);
     connection.removeEventListener("ready", ready);
-    unsub?.();
+    if (unsub) close(unsub);
   };
 }
 
@@ -41,7 +44,7 @@ export const subscribeConfig = (hass: HomeAssistant, onChange: (payload: ConfigP
 
 /** Label-Register geändert (das Ereignis nennt nur die ID, neu laden macht der Aufrufer); wie subscribeEvents in HA. */
 export const subscribeLabels = (hass: HomeAssistant, onChange: () => void): Promise<() => void> =>
-  hass.connection.subscribeMessage(onChange, { type: "subscribe_events", event_type: "label_registry_updated" });
+  hass.connection.subscribeMessage(onChange, { type: "subscribe_events", event_type: "label_registry_updated" }).then((unsub) => () => close(unsub));
 
 export const saveSites = (hass: HomeAssistant, config: SitesConfig) =>
   hass.callWS<{ config: SitesConfig }>({ type: "multisite_panel/sites/save", config });
