@@ -14,7 +14,8 @@ Unbekannte Schlüssel bleiben auf jeder Ebene erhalten.
 Eine **Gruppe** (`kind: group`) fasst Knoten zusammen, die gemeinsam versorgt werden. Ihre Mitglieder sind die Ziele
 ihrer Kanten; ein Knoten gehört zur ersten Gruppe mit einer Kante zu ihm, Gruppen gehören zu keiner Gruppe. Ohne
 eigene Messung ist sie in Fluss und Bilanz durchlässig: Für den Rest des Zählers darüber zählen ihre Mitglieder
-einzeln, im Bild zeigt sie deren Summe. Mit eigener Messung verhält sie sich wie ein Zähler.
+einzeln, im Bild zeigt sie deren Summe. Mit eigener Messung verhält sie sich wie ein Zähler. Hat ein Mitglied
+zusätzlich eine eigene Leitung, zählt es dort und nicht über die Gruppe.
 
 ## Prüfung (`energy_normalize`)
 
@@ -75,7 +76,8 @@ Eine Gruppe ist im Layout ein Block: Der Rahmen (`width`/`height` am Knoten) ums
 Abstand und einer Kopfzeile von 40.
 
 Manuelle `position` überschreibt `x`/`y`; am Ende wird das ganze Bild so verschoben, dass es bei 0/0 beginnt.
-Die Ebene bleibt, andere Knoten weichen nicht aus. Jeder
+Die Ebene bleibt, andere Knoten weichen nicht aus. Mit `site` oder `root` gelten Plätze von Hand nicht; der Ausschnitt
+ordnet sich selbst. Jeder
 Knoten mit Messung (full, partial, estimated) und Kindern im Medium (auch an anderen Standorten) bekommt
 einen Platz `rest:<parent>` in der nächsten Ebene, auch wenn gerade kein Rest erscheint (das Bild springt
 dann nicht). Nach dem Sortieren steht er direkt hinter dem letzten Geschwister in dieser Ebene; gibt es Plätze
@@ -91,15 +93,17 @@ zeigen diese Gruppen als Kacheln statt des Bilds; Knoten ohne Messwert stehen da
 Regeln für die Zeichenfläche in der Einrichtung, nur im WASM. Sie nehmen auch Entwürfe mit Fehlern an und
 speichern nichts. `media` ist die Liste der Medien des Reiters.
 
-- `energy_board`: Plätze und Größen wie im Layout, aber ohne Rest-Plätze und ohne Verschieben. `lifted` sind gerade
-  gezogene Knoten; sie dehnen ihren Rahmen nicht.
-- `energy_move`: setzt Plätze und schreibt dabei alle übrigen fest, damit sich nichts neu ordnet. Eine Gruppe nimmt
-  ihre Mitglieder mit. Mit `drop` tritt ein Knoten, der in einem Rahmen liegt, dieser Gruppe bei (seine bisherige
-  Versorgung entfällt); wer hinausgezogen wird, hängt danach an der Versorgung der Gruppe. Liegt er dabei auf einem
-  Mitglied, kommt er unter das unterste.
+- `energy_board`: Plätze und Größen wie im Layout, aber ohne Rest-Plätze und ohne Verschieben. `drag` sind gerade
+  gezogene Knoten mit ihrem Platz; Rahmen, die nicht selbst gezogen werden, bleiben dabei stehen.
+- `energy_move` (losgelassen): setzt Plätze und schreibt alle übrigen fest, damit sich nichts neu ordnet. Eine Gruppe
+  nimmt ihre Mitglieder mit. Ein Knoten in einem Rahmen gehört danach zu dieser Gruppe: Ist sie versorgt, entfallen
+  seine Leitungen von außen im selben Medium; war er unversorgt, übernimmt er ihr Medium. Läge er auf einem Mitglied,
+  kommt er unter das unterste. Wer hinausgezogen wird, hängt danach an der Versorgung der Gruppe.
 - `energy_connect`: neue Kante, `ApiError` `cycle`, `group_output` (von einer Gruppe geht nichts aus) oder
-  `unknown_node`. Eine Gruppe ohne bisherige Versorgung übernimmt samt Mitgliedern das Medium des Versorgers.
+  `unknown_node`. Das Ziel und was daran hängt übernehmen das Medium der Quelle, außer wer umwandelt (Kessel) oder noch
+  von einem anderen Medium versorgt wird. An einer Gruppe entfallen Leitungen derselben Quelle zu ihren Mitgliedern.
 - `energy_group`: neue Gruppe um die Knoten; haben alle dieselbe Versorgung, hängt danach nur noch die Gruppe daran.
+  Läge ein fremder Knoten im Rahmen, rücken die Mitglieder an einer freien Stelle zusammen.
 
 ## Bilanz (`energy_balance`)
 

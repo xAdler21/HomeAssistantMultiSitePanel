@@ -7,11 +7,11 @@ use msp_common::ApiError;
 use serde_json::{Map, json};
 
 use crate::graph::Filter;
-use crate::layout::{NODE_H, NODE_W, PAD, Placed, place};
+use crate::layout::{HEAD, NODE_H, NODE_W, PAD, Placed, place};
 use crate::model::{Edge, EnergyConfig, Kind, Measurement, Medium, Node, Position};
 
-/// Plätze aller Knoten dieser Medien in einem Bild; `lifted` siehe `layout::place`.
-pub fn board(cfg: &EnergyConfig, media: &[Medium], lifted: &[String]) -> BTreeMap<String, Placed> {
+/// Plätze aller Knoten dieser Medien in einem Bild
+fn board(cfg: &EnergyConfig, media: &[Medium]) -> BTreeMap<String, Placed> {
     let Some(&medium) = media.first() else {
         return BTreeMap::new();
     };
@@ -25,20 +25,31 @@ pub fn board(cfg: &EnergyConfig, media: &[Medium], lifted: &[String]) -> BTreeMa
         site: None,
         root: None,
     };
-    place(&one, &filter, lifted).0
+    place(&one, &filter).0
 }
 
-/// Verschiebt Knoten auf neue Plätze. Eine Gruppe nimmt ihre Mitglieder mit. Alle anderen Knoten im Bild behalten
-/// ihren Platz (er wird festgeschrieben), sonst ordnete sich der Rest beim ersten Ziehen neu.
-/// `drop`: Losgelassen; wer in einem Rahmen liegt, gehört dann dazu, wer draußen liegt, nicht mehr.
-pub fn move_nodes(
-    mut cfg: EnergyConfig,
-    media: &[Medium],
-    to: &BTreeMap<String, (f64, f64)>,
-    drop: bool,
-) -> EnergyConfig {
-    let before = board(&cfg, media, &[]);
-    let mut target: BTreeMap<String, (f64, f64)> = before
+type Points = BTreeMap<String, (f64, f64)>;
+
+/// Bild, während `to` gezogen wird. Rahmen, die nicht selbst gezogen werden, bleiben stehen, sonst liefen sie ihrem
+/// Mitglied hinterher.
+pub fn dragged(cfg: &EnergyConfig, media: &[Medium], to: &Points) -> BTreeMap<String, Placed> {
+    let before = board(cfg, media);
+    if to.is_empty() {
+        return before;
+    }
+    let mut now = board(&shifted(cfg.clone(), &before, to), media);
+    for g in cfg.nodes.iter().filter(|n| n.kind == Kind::Group) {
+        if let (Some(old), false) = (before.get(&g.id), to.contains_key(&g.id)) {
+            now.insert(g.id.clone(), old.clone());
+        }
+    }
+    now
+}
+
+/// Neue Plätze; eine Gruppe nimmt ihre Mitglieder mit. Alle anderen Knoten im Bild behalten ihren Platz (er wird
+/// festgeschrieben), sonst ordnete sich der Rest beim ersten Ziehen neu.
+fn shifted(mut cfg: EnergyConfig, before: &BTreeMap<String, Placed>, to: &Points) -> EnergyConfig {
+    let mut target: Points = before
         .iter()
         .map(|(id, p)| (id.clone(), (p.x, p.y)))
         .collect();
@@ -52,33 +63,46 @@ pub fn move_nodes(
         target.insert(id.clone(), (x, y));
     }
     set_positions(&mut cfg, &target);
-    if !drop {
-        return cfg;
-    }
+    cfg
+}
 
+/// Losgelassen: Wer in einem Rahmen liegt, gehört dann dazu, wer draußen liegt, nicht mehr.
+pub fn move_nodes(cfg: EnergyConfig, media: &[Medium], to: &Points) -> EnergyConfig {
+    let boxes = dragged(&cfg, media, to);
+    let mut cfg = shifted(cfg.clone(), &board(&cfg, media), to);
     let single: Vec<String> = (to.keys())
         .filter(|id| cfg.node(id).is_some_and(|n| n.kind != Kind::Group))
         .filter(|id| cfg.home(id).is_none_or(|g| !to.contains_key(g)))
         .cloned()
         .collect();
-    let boxes = board(&cfg, media, &single);
     for id in &single {
         let Some(p) = boxes.get(id) else { continue };
         let (x, y) = (p.x + NODE_W / 2.0, p.y + NODE_H / 2.0);
-        let into = (cfg.nodes.iter())
-            .filter(|n| n.kind == Kind::Group)
-            .find(|n| boxes.get(&n.id).is_some_and(|b| b.contains(x, y)))
-            .map(|n| n.id.clone());
-        if into.as_deref() == cfg.home(id) {
+        let holds = |g: &str| boxes.get(g).is_some_and(|b| b.contains(x, y));
+        if cfg.home(id).is_some_and(holds) {
             continue;
         }
+        let into = (cfg.nodes.iter())
+            .find(|n| n.kind == Kind::Group && holds(&n.id))
+            .map(|n| n.id.clone());
         leave(&mut cfg, id);
-        if let Some(group) = into {
+        if let Some(group) = into.filter(|g| !supplies(&cfg, id, g)) {
+            // Die Gruppe versorgt ihn jetzt; Leitungen von außen im selben Medium entfallen
+            let medium = cfg.node(&group).map(|n| n.medium);
+            if !parents(&cfg, &group).is_empty() {
+                let outside: Vec<String> = parents(&cfg, id)
+                    .into_iter()
+                    .filter(|p| cfg.home(p) != Some(group.as_str()))
+                    .filter(|p| cfg.node(p).map(|n| n.medium) == medium)
+                    .collect();
+                cfg.edges
+                    .retain(|e| e.to != *id || !outside.contains(&e.from));
+            }
             join(&mut cfg, id, &group);
             line_up(&mut cfg, media, id, &group);
         }
     }
-    let frames = (board(&cfg, media, &[]).into_iter())
+    let frames = (board(&cfg, media).into_iter())
         .map(|(id, p)| (id, (p.x, p.y)))
         .collect();
     set_positions(&mut cfg, &frames);
@@ -101,30 +125,50 @@ pub fn connect(mut cfg: EnergyConfig, from: &str, to: &str) -> Result<EnergyConf
     if from == to || supplies(&cfg, to, from) {
         return error("cycle", "Das ergäbe einen Kreis");
     }
-    let (new, old) = (a.medium, b.medium);
-    if new != old && !a.kind.converts() && !b.kind.converts() && parents(&cfg, to).is_empty() {
-        let mut open = vec![to.to_string()];
-        while let Some(id) = open.pop() {
-            let Some(n) = cfg.nodes.iter_mut().find(|n| n.id == id) else {
-                continue;
-            };
-            if n.medium == old && !n.kind.converts() {
-                n.medium = new;
-                open.extend(children(&cfg, &id));
-            }
-        }
+    let (new, converts) = (a.medium, a.kind.converts());
+    if b.kind == Kind::Group {
+        let inside = |id: &str| cfg.home(id) == Some(to);
+        let double: Vec<String> = (cfg.nodes.iter())
+            .filter(|n| inside(&n.id))
+            .map(|n| n.id.clone())
+            .collect();
+        cfg.edges
+            .retain(|e| e.from != from || !double.contains(&e.to));
+    } else if (cfg.home(to)).is_some_and(|g| parents(&cfg, g).contains(&from.to_string())) {
+        return Ok(cfg); // versorgt ihn schon über die Gruppe
+    }
+    if !converts {
+        adopt(&mut cfg, to, new);
     }
     cfg.edges.push(edge(from, to));
     Ok(cfg)
 }
 
-/// Neue Gruppe `id` um die genannten Knoten. Was alle gemeinsam versorgt, versorgt danach die Gruppe.
+/// Stellt `id` und was daran hängt auf das Medium um. Wer umwandelt (Kessel) oder noch von einem anderen Medium
+/// versorgt wird, bleibt, wie er ist.
+fn adopt(cfg: &mut EnergyConfig, id: &str, new: Medium) {
+    let Some(old) = cfg.node(id).map(|n| n.medium).filter(|&m| m != new) else {
+        return;
+    };
+    let mut open = vec![id.to_string()];
+    while let Some(id) = open.pop() {
+        let free = (parents(cfg, &id).iter()).all(|p| cfg.node(p).is_none_or(|n| n.medium == new));
+        let node = cfg.nodes.iter_mut().find(|n| n.id == id);
+        if let Some(n) = node.filter(|n| free && n.medium == old && !n.kind.converts()) {
+            n.medium = new;
+            open.extend(children(cfg, &id));
+        }
+    }
+}
+
+/// Neue Gruppe `id` um die genannten Knoten. Was alle gemeinsam versorgt, versorgt danach die Gruppe. Läge im Rahmen
+/// auch ein fremder Knoten, rücken die Mitglieder an einer freien Stelle zusammen.
 pub fn group(
     mut cfg: EnergyConfig,
+    media: &[Medium],
     ids: &[String],
     id: &str,
     name: &str,
-    medium: Medium,
 ) -> Result<EnergyConfig, ApiError> {
     if cfg.node(id).is_some() {
         return Err(ApiError::new(
@@ -144,7 +188,7 @@ pub fn group(
         (members.iter()).all(|m| cfg.node(m).is_some_and(|n| n.site.as_ref() == Some(s)))
     });
     let node: Node = serde_json::from_value(json!({
-        "id": id, "name": name, "kind": "group", "site": site, "medium": first.map_or(medium, |n| n.medium),
+        "id": id, "name": name, "kind": "group", "site": site, "medium": first.map(|n| n.medium).or(media.first().copied()),
     }))
     .map_err(|e| ApiError::new("invalid", e.to_string()))?;
     let mut common = members.first().map_or(Vec::new(), |m| parents(&cfg, m));
@@ -154,11 +198,43 @@ pub fn group(
     for m in &members {
         join(&mut cfg, m, id);
     }
+    gather(&mut cfg, media, id);
     Ok(cfg)
 }
 
+fn gather(cfg: &mut EnergyConfig, media: &[Medium], group: &str) {
+    let boxes = board(cfg, media);
+    let is_member = |id: &str| cfg.home(id) == Some(group);
+    let mut members: Vec<(&String, &Placed)> =
+        boxes.iter().filter(|(id, _)| is_member(id)).collect();
+    let others: Vec<&Placed> = (boxes.iter())
+        .filter(|(id, _)| *id != group && !is_member(id))
+        .map(|(_, p)| p)
+        .collect();
+    let Some(frame) = boxes.get(group).filter(|_| !members.is_empty()) else {
+        return;
+    };
+    if !others.iter().any(|o| o.overlaps(frame)) {
+        return;
+    }
+    members.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let mut free = Placed {
+        width: NODE_W + 2.0 * PAD,
+        height: HEAD + members.len() as f64 * (NODE_H + PAD),
+        ..frame.clone()
+    };
+    while let Some(o) = others.iter().find(|o| o.overlaps(&free)) {
+        free.y = o.bottom() + PAD;
+    }
+    let row = |i: usize| free.y + HEAD + i as f64 * (NODE_H + PAD);
+    let to = (members.iter().enumerate())
+        .map(|(i, (id, _))| (id.to_string(), (free.x + PAD, row(i))))
+        .collect();
+    set_positions(cfg, &to);
+}
+
 /// Aufnehmen: Was schon die Gruppe versorgt, braucht keine eigene Kante mehr. Versorgt der Knoten die Gruppe, bleibt
-/// er draußen.
+/// er draußen. Sonst unversorgt, übernimmt er das Medium der Gruppe.
 fn join(cfg: &mut EnergyConfig, id: &str, group: &str) {
     if supplies(cfg, id, group) {
         return;
@@ -166,6 +242,9 @@ fn join(cfg: &mut EnergyConfig, id: &str, group: &str) {
     let shared = parents(cfg, group);
     cfg.edges
         .retain(|e| e.to != id || !shared.contains(&e.from));
+    if let Some(medium) = cfg.node(group).map(|n| n.medium) {
+        adopt(cfg, id, medium);
+    }
     cfg.edges.push(edge(group, id));
 }
 
@@ -185,7 +264,7 @@ fn leave(cfg: &mut EnergyConfig, id: &str) {
 
 /// Liegt der neue Knoten im Rahmen über einem anderen, kommt er unter das unterste Mitglied.
 fn line_up(cfg: &mut EnergyConfig, media: &[Medium], id: &str, group: &str) {
-    let boxes = board(cfg, media, &[]);
+    let boxes = board(cfg, media);
     let mates: Vec<&Placed> = (boxes.iter())
         .filter(|(m, _)| *m != id && cfg.home(m) == Some(group))
         .map(|(_, p)| p)
@@ -197,7 +276,7 @@ fn line_up(cfg: &mut EnergyConfig, media: &[Medium], id: &str, group: &str) {
     }
 }
 
-fn set_positions(cfg: &mut EnergyConfig, to: &BTreeMap<String, (f64, f64)>) {
+fn set_positions(cfg: &mut EnergyConfig, to: &Points) {
     for n in &mut cfg.nodes {
         if let Some(&(x, y)) = to.get(&n.id) {
             let extra = n.position.take().map(|p| p.extra).unwrap_or_default();
@@ -265,14 +344,7 @@ mod tests {
     }
 
     fn grouped() -> EnergyConfig {
-        group(
-            cfg(),
-            &["halle".into(), "haus".into()],
-            "g",
-            "Hof",
-            Medium::Heat,
-        )
-        .unwrap()
+        group(cfg(), &HEAT, &["halle".into(), "haus".into()], "g", "Hof").unwrap()
     }
 
     #[test]
@@ -283,7 +355,7 @@ mod tests {
         assert_eq!((g.medium, g.site.as_deref()), (Medium::Gas, Some("s")));
         assert_eq!(c.home("haus"), Some("g"));
         assert_eq!(
-            group(c, &[], "g", "", Medium::Heat).unwrap_err().code,
+            group(c, &HEAT, &[], "g", "").unwrap_err().code,
             "duplicate_id"
         );
     }
@@ -291,35 +363,104 @@ mod tests {
     #[test]
     fn dropping_joins_and_leaves() {
         let c = grouped();
-        let frame = &board(&c, &HEAT, &[])["g"];
+        let frame = &board(&c, &HEAT)["g"];
         let inside = (frame.x + 20.0, frame.y + frame.height - 40.0);
-        let c = move_nodes(c, &HEAT, &BTreeMap::from([("garage".into(), inside)]), true);
+        let c = move_nodes(c, &HEAT, &BTreeMap::from([("garage".into(), inside)]));
         assert_eq!(c.home("garage"), Some("g"));
-        let boxes = board(&c, &HEAT, &[]);
+        assert_eq!(c.node("garage").unwrap().medium, Medium::Gas);
+        let boxes = board(&c, &HEAT);
         assert_eq!(boxes["garage"].y, boxes["haus"].bottom() + PAD);
         assert_eq!(boxes["garage"].x, boxes["haus"].x);
         // während des Ziehens bleibt die Zugehörigkeit, beim Loslassen draußen endet sie; versorgt bleibt er
         let away = BTreeMap::from([("halle".to_string(), (2000.0, 2000.0))]);
-        let dragging = move_nodes(c.clone(), &HEAT, &away, false);
-        assert_eq!(dragging.home("halle"), Some("g"));
-        assert!(board(&dragging, &HEAT, &["halle".into()])["g"].width < 1000.0);
-        let c = move_nodes(c, &HEAT, &away, true);
+        let during = dragged(&c, &HEAT, &away);
+        assert_eq!((during["halle"].x, during["halle"].y), (2000.0, 2000.0));
+        assert_eq!(during["g"], board(&c, &HEAT)["g"]);
+        let c = move_nodes(c, &HEAT, &away);
         assert_eq!(c.home("halle"), None);
         assert!(wires(&c).contains(&"z>halle".to_string()));
         // der Kessel hängt am Haus in der Gruppe und darf trotzdem hinein, der Zähler davor nicht
-        let frame = &board(&c, &HEAT, &[])["g"];
+        let frame = &board(&c, &HEAT)["g"];
         let inside = (frame.x + 20.0, frame.y + 50.0);
-        let c = move_nodes(c, &HEAT, &BTreeMap::from([("z".into(), inside)]), true);
+        let c = move_nodes(c, &HEAT, &BTreeMap::from([("z".into(), inside)]));
         assert_eq!(c.home("z"), None);
+    }
+
+    /// Zurechtrücken im Rahmen löst niemanden heraus, das einzige Mitglied kommt trotzdem hinaus
+    #[test]
+    fn nudging_stays_and_the_last_member_can_leave() {
+        let c = grouped();
+        let p = board(&c, &HEAT)["haus"].clone();
+        let near = BTreeMap::from([("haus".to_string(), (p.x + 20.0, p.y + 10.0))]);
+        let c = move_nodes(c, &HEAT, &near);
+        assert_eq!(c.home("haus"), Some("g"));
+        let far = |id: &str| BTreeMap::from([(id.to_string(), (1500.0, 1500.0))]);
+        let c = move_nodes(c, &HEAT, &far("halle"));
+        let c = move_nodes(c, &HEAT, &far("haus"));
+        assert_eq!((c.home("halle"), c.home("haus")), (None, None));
+        assert_eq!(wires(&c), ["haus>kessel", "z>g", "z>halle", "z>haus"]);
+    }
+
+    #[test]
+    fn joining_replaces_the_supply_from_outside() {
+        let mut c = grouped();
+        c.nodes.push(
+            serde_json::from_value(json!({"id": "z2", "medium": "gas", "kind": "meter"})).unwrap(),
+        );
+        let c = connect(c, "z2", "garage").unwrap();
+        let frame = board(&c, &HEAT)["g"].clone();
+        let to = BTreeMap::from([("garage".to_string(), (frame.x + 20.0, frame.y + 50.0))]);
+        let c = move_nodes(c, &HEAT, &to);
+        assert!(!wires(&c).contains(&"z2>garage".to_string()));
+        assert_eq!(c.home("garage"), Some("g"));
+    }
+
+    /// Verschieden versorgte Knoten gruppieren, dann eine Leitung zum Rahmen
+    #[test]
+    fn one_wire_to_the_frame_is_enough() {
+        let ids = ["halle".to_string(), "garage".to_string()];
+        let c = group(cfg(), &HEAT, &ids, "g", "Hof").unwrap();
+        assert!(wires(&c).contains(&"z>halle".to_string()));
+        let c = connect(c, "z", "g").unwrap();
+        assert_eq!(
+            wires(&c),
+            ["g>garage", "g>halle", "haus>kessel", "z>g", "z>haus"]
+        );
+        assert_eq!(wires(&connect(c.clone(), "z", "halle").unwrap()), wires(&c));
+        // fremder Knoten läge im Rahmen: Die Mitglieder rücken zusammen
+        let boxes = board(&c, &HEAT);
+        for (id, p) in boxes
+            .iter()
+            .filter(|(id, _)| !["g", "halle", "garage"].contains(&id.as_str()))
+        {
+            assert!(!p.overlaps(&boxes["g"]), "{id}");
+        }
+    }
+
+    /// Das Gebäude am Kessel bleibt Wärme, auch wenn seine Gruppe an den Gaszähler kommt
+    #[test]
+    fn adopting_spares_what_is_supplied_otherwise() {
+        let mut c = connect(cfg(), "kessel", "garage").unwrap();
+        c.nodes.push(
+            serde_json::from_value(json!({"id": "neu", "medium": "heat", "kind": "building"}))
+                .unwrap(),
+        );
+        let c = group(c, &HEAT, &["garage".into(), "neu".into()], "g", "").unwrap();
+        let c = connect(c, "z", "g").unwrap();
+        let medium = |id: &str| c.node(id).unwrap().medium;
+        assert_eq!(
+            (medium("garage"), medium("neu"), medium("g")),
+            (Medium::Heat, Medium::Gas, Medium::Gas)
+        );
     }
 
     #[test]
     fn moving_a_group_moves_its_members_only() {
         let c = grouped();
-        let old = board(&c, &HEAT, &[]);
+        let old = board(&c, &HEAT);
         let to = BTreeMap::from([("g".to_string(), (old["g"].x + 100.0, old["g"].y - 60.0))]);
-        let c = move_nodes(c, &HEAT, &to, true);
-        let new = board(&c, &HEAT, &[]);
+        let c = move_nodes(c, &HEAT, &to);
+        let new = board(&c, &HEAT);
         for (id, by) in [
             ("g", (100.0, -60.0)),
             ("halle", (100.0, -60.0)),

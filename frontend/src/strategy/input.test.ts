@@ -32,7 +32,7 @@ const payload = {
   },
   energy: { nodes: [], edges: [], heating_systems: [] },
   plans: [],
-  version: "1.0.1",
+  version: "1.0.2",
 } as unknown as ConfigPayload;
 
 test("Registry-Schnappschuss im Format des Kerns", () => {

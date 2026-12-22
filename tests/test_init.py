@@ -14,7 +14,7 @@ async def test_setup_and_unload(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.runtime_data.core.__version__ == "1.0.1"
+    assert entry.runtime_data.core.__version__ == "1.0.2"
     panels = hass.data[DATA_PANELS]
     assert panels["multisite"].require_admin
     assert panels["automaton"].require_admin

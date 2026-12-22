@@ -45,6 +45,7 @@ export class EnergyBoard extends LitElement {
     .text { min-width: 0; display: grid; }
     .name, .caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .name { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); line-height: 18px; }
+    .box .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; font-size: 13px; line-height: 16px; }
     .caption { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
     .frame { display: flex; align-items: baseline; gap: 8px; padding: 8px 16px; border-radius: 16px; border-color: var(--c);
       background: color-mix(in srgb, var(--c) 8%, transparent); }

@@ -73,12 +73,23 @@ pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: 
             n.measurement.is_measured().then_some(w)
         })
         .collect();
-    // Gruppe ohne eigenen Zähler: Summe der bekannten Mitglieder, `true` = alle bekannt
-    let sums: Vec<Option<(f64, bool)>> = (0..sub.nodes.len())
+    // Gruppe ohne eigenen Zähler: Summe der bekannten Mitglieder, so genau wie das ungenaueste
+    let only = |m: Measurement| -> Vec<Option<f64>> {
+        (sub.nodes.iter().zip(&power))
+            .map(|(n, p)| p.filter(|_| n.measurement == m))
+            .collect()
+    };
+    let (partial, estimated) = (only(Measurement::Partial), only(Measurement::Estimated));
+    let sums: Vec<Option<(f64, Status)>> = (0..sub.nodes.len())
         .map(|v| {
             let kids = sub.transparent(v).then(|| sub.kids(v, &power))?;
-            let known = kids.iter().any(Option::is_some);
-            known.then(|| (kids.iter().flatten().sum(), !kids.contains(&None)))
+            let any = |of: &[Option<f64>]| sub.kids(v, of).iter().any(Option::is_some);
+            let status = match kids.contains(&None) || any(&partial) {
+                true => Status::Partial,
+                false if any(&estimated) => Status::Estimated,
+                false => Status::Ok,
+            };
+            any(&power).then(|| (kids.iter().flatten().sum(), status))
         })
         .collect();
     let shown = |v: usize| power[v].or(sums[v].map(|s| s.0));
@@ -88,8 +99,7 @@ pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: 
         .map(|(v, n)| {
             let p = shown(v);
             let status = match (n.measurement, p) {
-                _ if sums[v].is_some_and(|s| s.1) => Status::Ok,
-                _ if sums[v].is_some() => Status::Partial,
+                _ if sums[v].is_some() => sums[v].map_or(Status::None, |s| s.1),
                 (Measurement::None, _) => Status::None,
                 (Measurement::Planned, _) => Status::Planned,
                 (_, None) => Status::Unavailable,
@@ -113,7 +123,7 @@ pub fn flow(cfg: &EnergyConfig, values: &BTreeMap<String, Option<f64>>, filter: 
         .iter()
         .filter(|&&(a, b)| view.contains(&sub.nodes[a].id) && view.contains(&sub.nodes[b].id))
         .map(|&(a, b)| {
-            let p = sub.single_parent(b).then(|| shown(b)).flatten();
+            let p = sub.feeds(a, b).then(|| shown(b)).flatten();
             FlowEdge {
                 from: sub.nodes[a].id.clone(),
                 to: sub.nodes[b].id.clone(),
@@ -199,6 +209,51 @@ mod tests {
             .map(|r| (r.parent.as_str(), r.power))
             .collect();
         assert_eq!(rest, [("z", 50.0), ("g", 50.0)]);
+    }
+
+    /// Rahmen um Knoten mit verschiedener Versorgung, leere Gruppen und geschätzte Mitglieder verfälschen nichts
+    #[test]
+    fn own_wire_beats_the_group() {
+        let node = |id: &str, kind: &str, measurement: &str| json!({"id": id, "medium": "electricity", "kind": kind, "measurement": measurement});
+        let mut raw = json!({
+            "nodes": [node("z", "meter", "full"), node("g", "group", "none"), node("leer", "group", "none"),
+                      node("haus", "building", "full"), node("wallbox", "consumer", "full")],
+            "edges": [{"from": "z", "to": "haus"}, {"from": "haus", "to": "wallbox"}, {"from": "z", "to": "leer"},
+                      {"from": "g", "to": "haus"}, {"from": "g", "to": "wallbox"}]
+        });
+        let watt = values(json!({"z": 1000.0, "haus": 600.0, "wallbox": 200.0}));
+        let run = |raw: &serde_json::Value| {
+            flow(
+                &serde_json::from_value(raw.clone()).unwrap(),
+                &watt,
+                &electricity(),
+            )
+        };
+        let rests = |f: &Flow| -> Vec<(String, f64)> {
+            (f.rest.iter())
+                .map(|r| (r.parent.clone(), r.power))
+                .collect()
+        };
+        let want = [("z".to_string(), 400.0), ("haus".to_string(), 400.0)];
+        let f = run(&raw);
+        assert_eq!(rests(&f), want);
+        assert_eq!(edge(&f, "z", "haus").power, Some(600.0));
+        assert_eq!(f.nodes["g"].power, None);
+        // Verbindung zum Rahmen dazu: Es bleibt dabei, nichts zählt doppelt
+        raw["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from": "z", "to": "g"}));
+        assert_eq!(rests(&run(&raw)), want);
+        // ohne eigene Leitung zählt das Haus über die Gruppe, geschätzt bleibt geschätzt
+        raw["edges"].as_array_mut().unwrap().remove(0);
+        raw["nodes"][3]["measurement"] = json!("estimated");
+        let f = run(&raw);
+        assert_eq!(rests(&f), want);
+        assert_eq!(
+            (f.nodes["g"].power, &f.nodes["g"].status),
+            (Some(600.0), &Status::Estimated)
+        );
     }
 
     #[test]

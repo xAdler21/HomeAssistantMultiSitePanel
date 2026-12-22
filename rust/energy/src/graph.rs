@@ -92,9 +92,20 @@ impl<'a> Sub<'a> {
         sub
     }
 
-    /// Wert eines Kindes zählt nur, wenn es genau ein Elternteil hat (sonst ist die Aufteilung unbekannt).
-    pub fn single_parent(&self, v: usize) -> bool {
-        self.parents[v].len() == 1
+    /// Eltern, über die `v` zählt: Eine eigene Leitung geht vor der Zugehörigkeit zu einer Gruppe.
+    fn supply(&self, v: usize) -> Vec<usize> {
+        let own = |&p: &usize| self.nodes[p].kind != Kind::Group;
+        let wired: Vec<usize> = self.parents[v].iter().copied().filter(own).collect();
+        if wired.is_empty() {
+            self.parents[v].clone()
+        } else {
+            wired
+        }
+    }
+
+    /// Versorgt `a` allein `b`? Bei mehreren Eltern ist die Aufteilung unbekannt.
+    pub fn feeds(&self, a: usize, b: usize) -> bool {
+        self.supply(b) == [a]
     }
 
     /// Gruppe ohne eigenen Zähler: zählt über ihre Mitglieder
@@ -102,12 +113,14 @@ impl<'a> Sub<'a> {
         self.nodes[v].kind == Kind::Group && !self.nodes[v].measurement.is_measured()
     }
 
-    /// Werte der Kinder für Rest und Summen; Kinder mit mehreren Eltern gelten als unbekannt.
+    /// Werte der Kinder für Rest und Summen; Kinder mit mehreren Eltern gelten als unbekannt. Mitglieder mit eigener
+    /// Leitung zählen dort und nicht über die Gruppe.
     pub fn kids(&self, v: usize, value: &[Option<f64>]) -> Vec<Option<f64>> {
         (self.children[v].iter())
-            .flat_map(|&c| match self.single_parent(c) {
+            .filter(|&&c| self.supply(c).contains(&v))
+            .flat_map(|&c| match self.feeds(v, c) {
                 false => vec![None],
-                true if self.transparent(c) && !self.children[c].is_empty() => self.kids(c, value),
+                true if self.transparent(c) => self.kids(c, value),
                 true => vec![value[c]],
             })
             .collect()

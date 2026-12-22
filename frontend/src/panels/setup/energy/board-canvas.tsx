@@ -114,6 +114,19 @@ function Canvas(p: BoardView & { api: Api }) {
     count.current = p.nodes.length;
   }, [p.nodes.length, rf]);
 
+  // Fläche wird schmaler oder breiter (Formular daneben, Fenster): wieder alles zeigen
+  useEffect(() => {
+    const size = new ResizeObserver(() => void rf.fitView(FIT));
+    size.observe(host.current!);
+    return () => size.disconnect();
+  }, [rf]);
+
+  // Ein Knoten von außen gewählt (neu eingefügt): Entf darf nicht auch noch die alte Linie treffen
+  const picked = p.selected.join();
+  useEffect(() => {
+    if (picked) setWire("");
+  }, [picked]);
+
   // Rahmen zuerst: sie liegen unter ihren Mitgliedern
   const nodes: Item[] = [...p.nodes]
     .sort((a, b) => Number(b.group) - Number(a.group))
@@ -132,7 +145,7 @@ function Canvas(p: BoardView & { api: Api }) {
     const id = `${e.from}>${e.to}`;
     return {
       id, type: "wire", source: e.from, target: e.to, zIndex: 1, selected: id === wire,
-      data: { color: e.color, label: p.removeLabel, remove: () => p.onDelete([], [e]) },
+      data: { color: e.color, label: p.removeLabel, remove: () => (setWire(""), p.onDelete([], [e])) },
     };
   });
 
@@ -144,10 +157,19 @@ function Canvas(p: BoardView & { api: Api }) {
         resized = true;
       }
     }
-    const dragged = changes.getByType("position").filter((c) => c.position && c.dragging);
-    if (dragged.length) {
+    const at = (dragging: boolean) => {
+      const list = changes.getByType("position").filter((c) => c.position && !!c.dragging === dragging);
+      return Object.fromEntries(list.map((c): [string, [number, number]] => [c.id, [c.position!.x, c.position!.y]]));
+    };
+    const [dragged, placed] = [at(true), at(false)];
+    if (Object.keys(dragged).length) {
       moved.current = true;
-      p.onMove(Object.fromEntries(dragged.map((c) => [c.id, [c.position!.x, c.position!.y]])), false);
+      p.onMove(dragged, false);
+    }
+    // Ende des Ziehens (auch vom zweiten Finger abgebrochen) oder ein Schritt mit den Pfeiltasten
+    if (moved.current && Object.keys(placed).length) {
+      moved.current = false;
+      p.onMove(placed, true);
     }
     const select = changes.getByType("select");
     if (select.length) {
@@ -161,14 +183,8 @@ function Canvas(p: BoardView & { api: Api }) {
     }
     if (resized) remeasured((v) => v + 1);
   };
-  const drop = (items: Item[]) => {
-    if (!moved.current) return;
-    moved.current = false;
-    p.onMove(Object.fromEntries(items.map((n) => [n.id, [n.position.x, n.position.y]])), true);
-  };
-
   return (
-    <div className="flow" ref={host}>
+    <div className="flow" ref={host} onKeyDownCapture={(e) => void (e.key.startsWith("Arrow") && (moved.current = true))}>
       <ReactFlow<Item, Wire>
         nodes={nodes}
         edges={edges}
@@ -179,6 +195,16 @@ function Canvas(p: BoardView & { api: Api }) {
           for (const c of changes.getByType("select")) setWire((now) => (c.selected ? c.id : now === c.id ? "" : now));
         }}
         onConnect={(c) => p.onConnect(c.source, c.target)}
+        onConnectStart={(start) => {
+          // React Flow hört nur im Shadow DOM zu: Loslassen außerhalb der Fläche hineinreichen, sonst hängt die Leitung an der Maus
+          if ("touches" in start) return;
+          const release = (e: MouseEvent) => {
+            const el = host.current;
+            if (!el || e.composedPath().includes(el)) return;
+            for (const type of ["mousemove", "mouseup"]) el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
+          };
+          window.addEventListener("mouseup", release, { once: true, capture: true });
+        }}
         onConnectEnd={(event, state) => {
           // Auch auf dem Knoten oder Rahmen losgelassen, nicht nur genau auf seinem Punkt
           if (state.isValid || !state.fromNode) return;
@@ -191,10 +217,10 @@ function Canvas(p: BoardView & { api: Api }) {
           else p.onConnect(state.fromNode.id, id);
         }}
         onDelete={({ nodes: n, edges: e }) => p.onDelete(n.map((x) => x.id), e.map((x) => ({ from: x.source, to: x.target })))}
-        onNodeDragStop={(_e, _node, items) => drop(items)}
-        onSelectionDragStop={(_e, items) => drop(items)}
         deleteKeyCode={["Delete", "Backspace"]}
         connectionRadius={40}
+        connectOnClick={false}
+        nodeDragThreshold={8}
         elevateNodesOnSelect={false}
         snapToGrid
         snapGrid={[20, 20]}

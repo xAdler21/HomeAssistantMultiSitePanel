@@ -77,7 +77,7 @@ impl Placed {
 
 /// Bild für Karten: Platz für Reste, linke obere Ecke bei 0/0.
 pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
-    let (mut nodes, groups) = place(cfg, filter, &[]);
+    let (mut nodes, groups) = place(cfg, filter);
     let least = |f: fn(&Placed) -> f64| nodes.values().map(f).reduce(f64::min).unwrap_or(0.0);
     let (left, top) = (least(|p| p.x), least(|p| p.y));
     for p in nodes.values_mut() {
@@ -95,12 +95,8 @@ pub fn layout(cfg: &EnergyConfig, filter: &Filter) -> Layout {
 }
 
 /// Plätze in den Koordinaten der Konfiguration. Eine Gruppe rahmt ihre Mitglieder ein und steht in ihrer Ebene wie
-/// ein einziger Knoten; `lifted` (gerade gezogen) dehnen den Rahmen nicht mit.
-pub(crate) fn place(
-    cfg: &EnergyConfig,
-    filter: &Filter,
-    lifted: &[String],
-) -> (BTreeMap<String, Placed>, Vec<Group>) {
+/// ein einziger Knoten.
+pub(crate) fn place(cfg: &EnergyConfig, filter: &Filter) -> (BTreeMap<String, Placed>, Vec<Group>) {
     let sub = Sub::new(cfg, filter);
     // Kinder wie im Fluss über das ganze Medium: auch wer nur andere Standorte versorgt, hat einen Rest
     let all = Sub::new(cfg, &filter.medium_only());
@@ -191,7 +187,12 @@ pub(crate) fn place(
         row.iter().map(|&v| size(v).1).sum::<f64>() + GAP_Y * row.len().saturating_sub(1) as f64
     };
     let tallest = rows.iter().map(|r| tall(r)).fold(0.0, f64::max);
-    let hand = |v: usize| sub.nodes.get(v).and_then(|n| n.position.as_ref());
+    // Plätze von Hand gelten für das ganze Bild; ein Ausschnitt (Standort, Knoten) ordnet sich selbst
+    let whole = filter.site.is_none() && filter.root.is_none();
+    let hand = |v: usize| {
+        let node = sub.nodes.get(v).filter(|_| whole);
+        node.and_then(|n| n.position.as_ref())
+    };
     let mut boxes = vec![Placed::default(); ids.len()];
     for (l, row) in rows.iter().enumerate() {
         let x = l as f64 * (NODE_W + GAP_X);
@@ -213,10 +214,7 @@ pub(crate) fn place(
                 boxes[m] = at(x, y, m, NODE_W, NODE_H);
             }
             boxes[v] = at(if is_group(v) { x - PAD } else { x }, y, v, width, height);
-            let inside: Vec<&Placed> = members(v)
-                .filter(|&m| !lifted.contains(&ids[m]))
-                .map(|m| &boxes[m])
-                .collect();
+            let inside: Vec<&Placed> = members(v).map(|m| &boxes[m]).collect();
             if let Some(frame) = frame(&inside, l as u32) {
                 boxes[v] = frame;
             } else if is_group(v) {
@@ -573,6 +571,11 @@ mod tests {
         // Rest des Zählers: unter die PV (400), dort liegt aber schon die Wallbox (488)
         let rest = &l.nodes["rest:zaehler_birkenweg"];
         assert_eq!((rest.x, rest.y), (300.0, 488.0 + NODE_H + GAP_Y));
+        // Ausschnitt: automatisch angeordnet, als gäbe es keine Plätze von Hand
+        let part: Filter =
+            serde_json::from_value(json!({"medium": "electricity", "root": "zaehler_birkenweg"}))
+                .unwrap();
+        assert_eq!(layout(&c, &part), layout(&beispiel(), &part));
         let boxes: Vec<&Placed> = l.nodes.values().collect();
         for (i, p) in boxes.iter().enumerate() {
             assert!(boxes[i + 1..].iter().all(|q| !p.overlaps(q)), "{p:?}");

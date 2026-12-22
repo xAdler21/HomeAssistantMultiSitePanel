@@ -19,10 +19,10 @@ export interface EnergyState {
   rejected?: Issue[];
   checked?: { config: EnergyConfig; issues: Issue[] };
   changed?: { config: EnergyConfig; saved: EnergyConfig; dirty: boolean };
-  /** Whiteboard: Reiter, gewählte Knoten (IDs), gerade gezogene, Zahl der Neuanordnungen */
+  /** Whiteboard: Reiter, gewählte Knoten (IDs), gerade gezogene (erst beim Loslassen im Entwurf), Zahl der Neuanordnungen */
   tab: Tab;
   picked: string[];
-  lifted: string[];
+  drag: Record<string, [number, number]>;
   arranged: number;
   /** Entitätsauswahl ohne Filter nach device_class/Einheit */
   all: boolean;
@@ -37,7 +37,7 @@ const states = new WeakMap<SetupPanel, EnergyState>();
 
 export function es(p: SetupPanel): EnergyState {
   let s = states.get(p);
-  if (!s) states.set(p, (s = { external: false, saving: false, tab: "electricity", picked: [], lifted: [], arranged: 0, all: false, system: 0, loading: false }));
+  if (!s) states.set(p, (s = { external: false, saving: false, tab: "electricity", picked: [], drag: {}, arranged: 0, all: false, system: 0, loading: false }));
   return s;
 }
 
@@ -89,12 +89,6 @@ function set(p: SetupPanel, hist: History<EnergyConfig>): void {
 export function edit(p: SetupPanel, next: EnergyConfig, key?: string): void {
   const s = es(p);
   if (s.hist) set(p, record(s.hist, next, key));
-}
-
-/** Nach dem Loslassen: Das nächste Ziehen wird ein eigener Schritt beim Rückgängigmachen. */
-export function sealHistory(p: SetupPanel): void {
-  const s = es(p);
-  if (s.hist) s.hist = { ...s.hist, key: undefined };
 }
 
 async function save(p: SetupPanel): Promise<void> {

@@ -46,27 +46,25 @@ pub fn energy_balance(config: &str, sums: &str, previous: &str, filter: &str) ->
     )))
 }
 
-/// Whiteboard: `EnergyConfig`, `[Medium]`, gezogene IDs → `{node_id: Placed}`. Fehler in der Konfiguration (z. B. ein
+/// Whiteboard: `EnergyConfig`, `[Medium]`, gerade gezogene `{node_id: [x, y]}` → `{node_id: Placed}`. Fehler in der Konfiguration (z. B. ein
 /// Zyklus) verhindern das Bild nicht, sonst ließen sie sich dort nicht beheben.
-pub fn energy_board(config: &str, media: &str, lifted: &str) -> ApiResult<String> {
-    let lifted: Vec<String> = parse("lifted", lifted)?;
-    let places: BTreeMap<String, Placed> = crate::board::board(
+pub fn energy_board(config: &str, media: &str, drag: &str) -> ApiResult<String> {
+    let places: BTreeMap<String, Placed> = crate::board::dragged(
         &draft(config)?,
         &parse::<Vec<Medium>>("media", media)?,
-        &lifted,
+        &parse("drag", drag)?,
     );
     Ok(to_json(&places))
 }
 
-/// `positions`: `{node_id: [x, y]}` → `EnergyConfig`
-pub fn energy_move(config: &str, media: &str, positions: &str, drop: bool) -> ApiResult<String> {
+/// Losgelassen: `{node_id: [x, y]}` → `EnergyConfig`
+pub fn energy_move(config: &str, media: &str, positions: &str) -> ApiResult<String> {
     let media: Vec<Medium> = parse("media", media)?;
     let positions = parse("positions", positions)?;
     Ok(to_json(&crate::board::move_nodes(
         draft(config)?,
         &media,
         &positions,
-        drop,
     )))
 }
 
@@ -74,17 +72,17 @@ pub fn energy_connect(config: &str, from: &str, to: &str) -> ApiResult<String> {
     Ok(to_json(&crate::board::connect(draft(config)?, from, to)?))
 }
 
-/// `ids`: Mitglieder; `medium` gilt nur für eine leere Gruppe
+/// `ids`: Mitglieder; ohne sie eine leere Gruppe im ersten Medium
 pub fn energy_group(
     config: &str,
+    media: &str,
     ids: &str,
     id: &str,
     name: &str,
-    medium: &str,
 ) -> ApiResult<String> {
     let ids: Vec<String> = parse("ids", ids)?;
-    let medium = parse("medium", medium)?;
-    let config = crate::board::group(draft(config)?, &ids, id, name, medium)?;
+    let media: Vec<Medium> = parse("media", media)?;
+    let config = crate::board::group(draft(config)?, &media, &ids, id, name)?;
     Ok(to_json(&config))
 }
 

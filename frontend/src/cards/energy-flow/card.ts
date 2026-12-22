@@ -139,7 +139,7 @@ class FlowCardContent extends EnergyBase {
           const node = nodes.get(id);
           if (!at || !node) return nothing;
           const value = this.#value(f.status, f.power, node, lang);
-          return framed(id) ? this.#frameHead(at, node, f.power === null ? "" : value) : this.#node(at, node.name || id, f.status, value, node.sensors.power);
+          return framed(id) ? this.#frameHead(at, node, f.status === "none" || f.status === "planned" ? "" : value) : this.#node(at, node.name || id, f.status, value, node.sensors.power);
         })}
         ${rests.map((r) => this.#node(layout.nodes[r.to], te(this.hass, "energy.untracked"), "rest", formatPower(r.power ?? 0, lang)))}
       </svg>
@@ -184,8 +184,9 @@ class FlowCardContent extends EnergyBase {
     if (power === null) return te(this.hass, node.sensors.power ? "energy.status.unavailable" : "energy.no_power_sensor");
     const text = formatPower(power, lang);
     if (status === "estimated") return `≈ ${text}`;
-    // Gruppe: Welches Mitglied fehlt, steht schon in ihrem Rahmen
-    return status === "partial" && node.kind !== "group" ? `${text} · ${te(this.hass, "energy.status.partial")}` : text;
+    // Gruppe ohne Zähler: Welches Mitglied fehlt, steht schon in ihrem Rahmen
+    const sum = node.kind === "group" && (node.measurement === "none" || node.measurement === "planned");
+    return status === "partial" && !sum ? `${text} · ${te(this.hass, "energy.status.partial")}` : text;
   }
 
   #edge(e: FlowEdge, layout: Layout, max: number) {
