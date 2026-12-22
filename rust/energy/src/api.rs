@@ -1,6 +1,6 @@
 //! JSON-Schnittstelle (docs/architektur.md 2.2): Text rein, Text raus. Die Hüllen (py, wasm) reichen nur
 //! durch. Jede Funktion mit Konfiguration normalisiert zuerst; Fehler ⇒ `ApiError` „invalid“ mit Issues.
-//! Filter brauchen genau ein Medium, sonst `ApiError` „invalid_filter“.
+//! Filter brauchen genau ein Medium und ein `root` aus diesem Medium, sonst `ApiError` „invalid_filter“.
 
 use std::collections::BTreeMap;
 
@@ -25,31 +25,23 @@ pub fn energy_diagnose(config: &str) -> ApiResult<String> {
 /// `EnergyConfig`, `{node_id: W | null}`, Filter → `Flow`
 pub fn energy_flow(config: &str, values: &str, filter: &str) -> ApiResult<String> {
     let values: BTreeMap<String, Option<f64>> = or_default("values", values)?;
-    Ok(to_json(&crate::flow::flow(
-        &valid(config)?,
-        &values,
-        &parse_filter(filter)?,
-    )))
+    let (config, filter) = filtered(config, filter)?;
+    Ok(to_json(&crate::flow::flow(&config, &values, &filter)))
 }
 
 /// `EnergyConfig`, Filter → `{"nodes": {id: {"x", "y", "layer"}}, "width", "height"}`
 pub fn energy_layout(config: &str, filter: &str) -> ApiResult<String> {
-    Ok(to_json(&crate::layout::layout(
-        &valid(config)?,
-        &parse_filter(filter)?,
-    )))
+    let (config, filter) = filtered(config, filter)?;
+    Ok(to_json(&crate::layout::layout(&config, &filter)))
 }
 
 /// `EnergyConfig`, Summen, Summen des Vorzeitraums (`{node_id: {"in", "out"}}`), Filter → `Balance`
 pub fn energy_balance(config: &str, sums: &str, previous: &str, filter: &str) -> ApiResult<String> {
     let sums: BTreeMap<String, InOut> = or_default("sums", sums)?;
     let previous: BTreeMap<String, InOut> = or_default("previous", previous)?;
-    let filter = parse_filter(filter)?;
+    let (config, filter) = filtered(config, filter)?;
     Ok(to_json(&crate::balance::balance(
-        &valid(config)?,
-        &sums,
-        &previous,
-        &filter,
+        &config, &sums, &previous, &filter,
     )))
 }
 
@@ -73,16 +65,24 @@ fn valid(config: &str) -> ApiResult<EnergyConfig> {
     }
 }
 
-/// `{"medium": str, "site": str | null}`; eine Liste, ein fehlendes oder unbekanntes Medium ⇒ `invalid_filter`.
-fn parse_filter(json: &str) -> ApiResult<Filter> {
-    serde_json::from_str(json).map_err(|e| {
-        ApiError::new(
-            "invalid_filter",
-            format!(
-                "Filter braucht genau ein Medium ({{\"medium\": str, \"site\": str|null}}): {e}"
-            ),
-        )
-    })
+/// Geprüfte Konfiguration und Filter `{"medium": str, "site": str | null, "root": str | null}`; eine Liste, ein
+/// fehlendes oder unbekanntes Medium oder ein `root`, das kein Knoten dieses Mediums ist ⇒ `invalid_filter`.
+fn filtered(config: &str, filter: &str) -> ApiResult<(EnergyConfig, Filter)> {
+    let invalid = |message: String| ApiError::new("invalid_filter", message);
+    let filter: Filter = serde_json::from_str(filter).map_err(|e| {
+        invalid(format!(
+            "Filter braucht genau ein Medium ({{\"medium\": str, \"site\": str|null, \"root\": str|null}}): {e}"
+        ))
+    })?;
+    let config = valid(config)?;
+    if let Some(root) = &filter.root
+        && !(config.nodes.iter()).any(|n| &n.id == root && n.medium == filter.medium)
+    {
+        return Err(invalid(format!(
+            "Startknoten „{root}“ gibt es in diesem Medium nicht"
+        )));
+    }
+    Ok((config, filter))
 }
 
 /// `null` gilt wie der Standardwert (leere Werte bzw. Summen).
@@ -177,6 +177,45 @@ mod tests {
             for e in errors {
                 assert_eq!(e.unwrap_err().code, "invalid_filter", "{bad}");
             }
+        }
+    }
+
+    #[test]
+    fn filter_root_must_exist_in_the_medium() {
+        let run = |cfg: &str, f: &str| {
+            [
+                energy_flow(cfg, "{}", f),
+                energy_layout(cfg, f),
+                energy_balance(cfg, "{}", "{}", f),
+            ]
+        };
+        let cfg = example();
+        // unbekannt, leer, anderes Medium
+        for root in ["gibt_es_nicht", "", "kessel_4a"] {
+            let f = json!({"medium": "electricity", "root": root}).to_string();
+            for e in run(&cfg, &f) {
+                let e = e.unwrap_err();
+                assert_eq!(e.code, "invalid_filter", "{root}");
+                assert!(e.message.contains(&format!("„{root}“")), "{}", e.message);
+            }
+        }
+        let f = r#"{"medium": "heat", "root": "hk1_4a"}"#;
+        let [flow, layout, balance] = run(&cfg, f).map(value);
+        for out in [&flow, &balance] {
+            let ids: Vec<&String> = out["nodes"].as_object().unwrap().keys().collect();
+            assert_eq!(ids, ["haus_4a", "hk1_4a"]);
+        }
+        assert_eq!(
+            layout["nodes"]["hk1_4a"],
+            json!({"x": 0.0, "y": 0.0, "layer": 0})
+        );
+        // Zyklus: Fehler der Konfiguration, wie ohne `root`
+        let mut broken = crate::beispiel();
+        broken
+            .edges
+            .push(serde_json::from_value(json!({"from": "haus_4a", "to": "hk1_4a"})).unwrap());
+        for e in run(&serde_json::to_string(&broken).unwrap(), f) {
+            assert_eq!(e.unwrap_err().code, "invalid");
         }
     }
 

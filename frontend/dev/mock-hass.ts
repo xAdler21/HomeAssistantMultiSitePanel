@@ -3,7 +3,7 @@
 // URL-Parameter: ?reset (Demodaten), ?user=gast (kein Admin), ?dark, ?lang=en.
 import type * as Core from "../src/wasm/pkg/msp_wasm.js";
 import type { ConfigPayload, EnergyConfig, HassEntityState, HomeAssistant, Issue, SitesConfig } from "../src/shared/types.ts";
-import { apiError } from "../src/shared/ws.ts";
+import { apiError, IMAGE_URL, type PlansConfig } from "../src/shared/ws.ts";
 import * as demo from "./demo-data.ts";
 import { stateText } from "./texts.ts";
 
@@ -31,13 +31,14 @@ export type MockHass = HomeAssistant & {
   formatEntityName: (stateObj: HassEntityState, name?: unknown) => string;
   formatEntityState: (stateObj: HassEntityState, state?: string) => string;
   hassUrl: (path?: string) => string;
+  auth: { accessToken: string; expired: boolean; refreshAccessToken: () => Promise<void> };
 };
 
 const KEY = "msp-dev-store";
 const PREFIX = "multisite_panel/";
 const SITE_LABEL = "standort_";
 const ADMIN = new Set([
-  ...["sites/save", "diagnose", "energy/save", "energy/ems_suggest", "automaton/list", "automaton/get", "automaton/save",
+  ...["sites/save", "diagnose", "energy/save", "plans/save", "energy/ems_suggest", "automaton/list", "automaton/get", "automaton/save",
     "automaton/delete", "automaton/subscribe", "export", "import"].map((c) => PREFIX + c),
   "config/entity_registry/update", "config/device_registry/update", "config/area_registry/create", "config/area_registry/update",
   "config/floor_registry/create", "config/label_registry/create", "config/auth/list",
@@ -74,8 +75,8 @@ function freshStore(): Store {
     area_id: e.area_id ?? null, labels: e.labels ?? [], hidden: e.hidden ?? false, disabled: e.disabled ?? false,
     entity_category: e.entity_category ?? null, platform: "demo",
   }));
-  const { floors, areas, labels, devices, sites, energy, circuits } = demo;
-  return structuredClone({ sites, energy, plans: [], circuits: circuits as Circuit[], registry: { floors, areas, labels, devices, entities } });
+  const { floors, areas, labels, devices, sites, energy, plans, circuits } = demo;
+  return structuredClone({ sites, energy, plans, circuits: circuits as Circuit[], registry: { floors, areas, labels, devices, entities } });
 }
 
 /** hass-Objekt wie in HA; bei jeder Änderung entsteht ein neues Objekt, das onChange bekommt. */
@@ -191,6 +192,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
         issues.push({ level: "warning", code: "no_statistics", path: "energy", message: `${id} hat keine Langzeitstatistik (state_class fehlt?), die Bilanz bleibt leer`, node: null });
       }
     }
+    issues.push(...prefixed(call<Issue[]>("plans_diagnose", { plans: store.plans }, store.sites), "plans"));
     for (const c of store.circuits) issues.push(...prefixed(call<Issue[]>("automaton_validate", c), `automaton.${c.id}`));
     return issues;
   };
@@ -304,7 +306,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     const energy = call<EnergyConfig>("energy_normalize", content.energy ?? {});
     saveSites(content.sites ?? {});
     store.energy = energy;
-    if (Array.isArray(content.plans)) store.plans = content.plans;
+    if (Array.isArray(content.plans)) store.plans = call<PlansConfig>("plans_normalize", { plans: content.plans }).plans;
     for (const circuit of (content.automaton as unknown[]) ?? []) {
       try {
         saveCircuit(circuit);
@@ -339,6 +341,12 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       store.energy = call<EnergyConfig>("energy_normalize", field(msg, "config"));
       configSaved();
       return { config: store.energy };
+    },
+    [`${PREFIX}plans/save`]: (msg) => {
+      const config = call<PlansConfig>("plans_normalize", field(msg, "config"));
+      store.plans = config.plans;
+      configSaved();
+      return { config };
     },
     [`${PREFIX}energy/balance`]: balance,
     [`${PREFIX}energy/ems_suggest`]: () => ({ suggestions: call("ems_suggest", emsEntities()), templates: call("heating_templates") }),
@@ -420,7 +428,11 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       return label;
     },
     "config/auth/list": () => demo.users,
-    "auth/sign_path": (msg) => ({ path: field(msg, "path") }),
+    // wie HA: Ablauf in der Unterschrift; server.mjs prüft ihn beim Bild (authSig = Ablauf in ms)
+    "auth/sign_path": (msg) => {
+      const path = field<string>(msg, "path");
+      return { path: path.startsWith(IMAGE_URL) ? `${path}?authSig=${Date.now() + Number(msg.expires ?? 30) * 1000}` : path };
+    },
   };
 
   const allowed = (type: string) => {
@@ -526,6 +538,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
     formatEntityName: (stateObj: HassEntityState, name?: unknown) => (typeof name === "string" ? name : String(stateObj.attributes.friendly_name ?? stateObj.entity_id)),
     formatEntityState,
     hassUrl: (path = "") => path,
+    auth: { accessToken: admin ? "dev-admin" : "dev-gast", expired: false, refreshAccessToken: async () => {} },
   };
 
   // Änderungen aus einem anderen Tab (z. B. Einrichtung neben dem Dashboard) übernehmen

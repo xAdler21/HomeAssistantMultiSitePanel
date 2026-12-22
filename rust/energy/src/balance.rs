@@ -49,7 +49,8 @@ pub struct BalanceNode {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Balance {
     pub nodes: BTreeMap<String, BalanceNode>,
-    /// Summe der obersten Knoten mit Wert (kein Vorgänger hat einen Wert); mit Standort nur dessen Knoten
+    /// Summe der obersten Knoten mit Wert (kein sichtbarer Vorgänger hat einen Wert); mit
+    /// Standort nur dessen Knoten
     pub total: InOut,
 }
 
@@ -108,19 +109,12 @@ pub fn balance(
         .collect();
 
     // Summe der obersten Knoten mit Wert im sichtbaren Teilgraph. Mit Standort zählen nur dessen Knoten
-    // (ohne eigenes `site` wie ein Eltern-Knoten): Vorgänger anderer Standorte versorgen auch andere.
+    // (`mine`): Vorgänger anderer Standorte versorgen auch andere.
     let mut covered = vec![false; view.nodes.len()];
-    let mut mine = vec![false; view.nodes.len()];
     let mut total = InOut::default();
     for v in view.topo() {
-        let node = view.nodes[v];
-        mine[v] = match (&filter.site, &node.site) {
-            (None, _) => true,
-            (Some(site), Some(own)) => site == own,
-            (Some(_), None) => view.parents[v].iter().any(|&p| mine[p]),
-        };
-        let io = get(sums, node);
-        let has = mine[v] && io.net().is_some();
+        let io = get(sums, view.nodes[v]);
+        let has = view.mine[v] && io.net().is_some();
         if has && !covered[v] {
             total.input = add(total.input, io.input);
             total.output = add(total.output, io.output);
@@ -235,6 +229,37 @@ mod tests {
         let filter = serde_json::from_value(json!({"medium": "electricity", "site": "birkenweg"}));
         let b = balance(&measured(), &now, &BTreeMap::new(), &filter.unwrap());
         assert_eq!(b.total.input, None);
+    }
+
+    #[test]
+    fn root_total_and_nodes() {
+        let now = sums(json!({
+            "zaehler_birkenweg": {"in": 100.0, "out": 20.0},
+            "gaestehaus": {"in": 30.0}, "werkstatt": {"in": 40.0}, "pv_halle": {"out": 50.0},
+            "kessel_4a": {"in": 20.0}, "hk1_4a": {"in": 12.0}, "ww_4a": {"in": 5.0}
+        }));
+        let run = |f: serde_json::Value| {
+            balance(
+                &measured(),
+                &now,
+                &BTreeMap::new(),
+                &serde_json::from_value(f).unwrap(),
+            )
+        };
+        let all = run(json!({"medium": "electricity"}));
+        let b = run(json!({"medium": "electricity", "root": "gaestehaus"}));
+        // Summe = Startknoten, auch wenn ein Vorgänger außerhalb einen Wert hat; Knoten wie im ganzen Bild
+        assert_eq!(b.total.input, Some(30.0));
+        assert_eq!(b.nodes.len(), 2);
+        assert_eq!(b.nodes["gaestehaus"], all.nodes["gaestehaus"]);
+        // mit Standort: der Zähler (Birkenweg) ist Startknoten, gezählt werden nur Knoten von „Am Feld“
+        let b =
+            run(json!({"medium": "electricity", "root": "zaehler_birkenweg", "site": "am_feld"}));
+        assert_eq!(b.nodes["zaehler_birkenweg"].untracked, Some(60.0));
+        assert_eq!((b.total.input, b.total.output), (Some(40.0), Some(50.0)));
+        // Warmwasser erbt den Standort vom Kessel oberhalb des Startknotens
+        let b = run(json!({"medium": "heat", "root": "ww_4a", "site": "lindenstrasse"}));
+        assert_eq!(b.total.input, Some(5.0));
     }
 
     #[test]

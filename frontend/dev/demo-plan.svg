@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" font-family="sans-serif" font-size="34" text-anchor="middle" fill="#3b3b3b">
+  <!-- selbst gezeichneter, erfundener Lageplan für die lokale Vorschau -->
+  <rect width="1600" height="900" fill="#a9c48f"/>
+  <path d="M0 780H1600V870H0Z" fill="#8d8f92"/>
+  <path d="M0 825H1600" stroke="#fff" stroke-width="5" stroke-dasharray="46 34"/>
+  <path d="M430 780V330H1010V780Z" fill="#cfcabf"/>
+  <g stroke="#6f4a3c" stroke-width="6">
+    <path d="M110 140H420V640H110Z" fill="#c98a6b"/><path d="M265 140V640"/>
+    <path d="M470 90H980V300H470Z" fill="#b9bec6" stroke="#5d6570"/><path d="M470 195H980" stroke="#5d6570"/>
+    <path d="M1070 200H1470V560H1070Z" fill="#9fa8b3" stroke="#5d6570"/><path d="M1070 380H1470" stroke="#5d6570"/>
+  </g>
+  <path d="M600 780H840" stroke="#5a3b26" stroke-width="16"/>
+  <g fill="#5f8a4a"><circle cx="60" cy="700" r="42"/><circle cx="1540" cy="690" r="50"/><circle cx="1530" cy="90" r="56"/><circle cx="1180" cy="690" r="44"/><circle cx="50" cy="70" r="46"/></g>
+  <text x="265" y="600">Werkstatt</text><text x="725" y="280">Büro</text><text x="1270" y="530">Neue Halle</text><text x="720" y="700">Hof</text>
+  <text x="1400" y="838" fill="#fff">Lindenstraße</text>
+</svg>

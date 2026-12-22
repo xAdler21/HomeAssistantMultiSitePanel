@@ -223,6 +223,25 @@ mod tests {
         );
     }
 
+    /// Mit `root` stehen dieselben Werte da wie im ganzen Bild, nur auf den Teilbaum begrenzt.
+    #[test]
+    fn root_view_is_a_cutout_of_the_whole_flow() {
+        let v =
+            values(json!({"zaehler_birkenweg": 5000.0, "gaestehaus": 1200.0, "pv_halle": 3000.0}));
+        let all = flow(&beispiel(), &v, &electricity());
+        let f = flow(
+            &beispiel(),
+            &v,
+            &serde_json::from_value(json!({"medium": "electricity", "root": "gaestehaus"}))
+                .unwrap(),
+        );
+        let ids: Vec<&str> = f.nodes.keys().map(String::as_str).collect();
+        assert_eq!(ids, ["gaestehaus", "wallbox"]);
+        assert_eq!(f.nodes["gaestehaus"], all.nodes["gaestehaus"]);
+        assert_eq!(f.edges, [edge(&all, "gaestehaus", "wallbox").clone()]);
+        assert_eq!(f.rest, [all.rest[1].clone()]);
+    }
+
     #[test]
     fn unavailable_and_no_rest_without_parent() {
         let f = flow(

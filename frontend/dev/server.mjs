@@ -1,7 +1,8 @@
 // Lokale Vorschau ohne Home Assistant: bündelt Panels, Karten, Strategie und dev/ mit esbuild-wasm im Speicher
 // (nichts wird geschrieben) und liefert /dev/*.html sowie /multisite_panel/dist/* aus. Jede HTML-Seite baut neu.
 // Aufruf in frontend/: npm run dev  oder  node dev/server.mjs --port 8765. src/wasm/pkg muss gebaut sein.
-/* global process, console, URL */
+/* global process, console, URL, Buffer */
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, normalize, relative, sep } from "node:path";
@@ -45,6 +46,36 @@ const rebuild = () =>
       return build;
     }));
 
+// Bilder der Lagepläne wie plans.py: Upload nur im Speicher; Demo-Bild ist ein SVG unter dem Namen aus demo-data.ts
+const IMAGE_URL = "/api/multisite_panel/image";
+const IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const images = new Map([["plan-00000000000000d0.png", { type: "image/svg+xml", body: await readFile(join(DEV, "demo-plan.svg")) }]]);
+async function image(req, res, url) {
+  const json = (status, body) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const error = (status, code, message) => json(status, { code, message });
+  if (req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    const ext = IMAGE_TYPES[req.headers["content-type"]];
+    if (req.headers.authorization !== "Bearer dev-admin") return error(401, undefined, "401: Unauthorized");
+    if (!ext) return error(415, "unsupported_type", "Nur JPG, PNG oder WebP.");
+    if (body.length > 40 * 1024 * 1024) return error(413, "too_large", "Das Bild ist größer als 40 MB.");
+    if (!body.length) return error(400, "empty", "Leere Datei.");
+    const file = `plan-${createHash("sha256").update(body).digest("hex").slice(0, 16)}.${ext}`;
+    images.set(file, { type: req.headers["content-type"], body });
+    return json(200, { file, bytes: body.length });
+  }
+  if (!(Number(url.searchParams.get("authSig")) > Date.now())) return error(401, undefined, "401: Unauthorized");
+  const found = images.get(url.pathname.slice(IMAGE_URL.length + 1));
+  if (!found) return error(404, undefined, "404: Not Found");
+  res.writeHead(200, { "Content-Type": found.type, "Cache-Control": "private, max-age=31536000, immutable" });
+  res.end(found.body);
+}
+
 const send = (res, status, ext, body) => {
   res.writeHead(status, { "Content-Type": TYPES[ext] ?? "text/plain; charset=utf-8", "Cache-Control": "no-store" });
   res.end(body);
@@ -67,6 +98,8 @@ createServer(async (req, res) => {
       const build = await rebuild();
       if (build.error) send(res, 500, ".html", errorPage(build.error));
       else send(res, 200, ".html", html);
+    } else if (path === IMAGE_URL || path.startsWith(`${IMAGE_URL}/`)) {
+      await image(req, res, url);
     } else if (path.startsWith(`${DIST}/`)) {
       const build = pending ? await pending : (latest ?? (await rebuild()));
       const name = path.slice(DIST.length + 1);

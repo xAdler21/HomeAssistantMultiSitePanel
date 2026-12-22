@@ -1,5 +1,6 @@
 // Erfundene Demodaten für die lokale Vorschau (Adressen, Namen und Geräte sind ausgedacht).
 import type { EnergyConfig, Site, SitesConfig } from "../src/shared/types.ts";
+import type { Plan, PlanMarker } from "../src/shared/ws.ts";
 
 export interface FloorEntry { floor_id: string; name: string; level: number | null; icon: string | null; aliases: string[] }
 export interface AreaEntry { area_id: string; name: string; floor_id: string | null; icon: string | null; labels: string[]; aliases: string[] }
@@ -306,6 +307,31 @@ export const energy: EnergyConfig = {
     }],
   }],
 };
+
+const marker = (entity_id: string, x: number | null, y: number | null, more: Partial<PlanMarker> = {}): PlanMarker => ({ entity_id, x, y, name: null, icon: null, ...more });
+
+/** Lagepläne; das Bild liefert server.mjs aus demo-plan.svg. Dabei: nicht platziert, Entwurf, unbekannte Entität. */
+export const plans: Plan[] = [
+  {
+    id: "hof", name: "Gelände Lindenstraße 4", site: "lindenstrasse_4", floor: null, image: "plan-00000000000000d0.png", width: 1600, height: 900,
+    markers: [
+      marker("light.werkstatt_decke", 17, 32),
+      marker("light.werkstatt_werkbank", 12, 55, { name: "Werkbank", icon: "mdi:desk-lamp" }),
+      marker("switch.kompressor", 22, 55),
+      marker("cover.werkstatt_tor", 26.3, 45),
+      marker("light.buero_links", 36, 20),
+      marker("lock.buero_eingang", 45, 33),
+      marker("light.hof", 45, 58),
+      marker("cover.hoftor", 45, 86),
+      marker("light.halle", 80, 32),
+      marker("sensor.halle_temperatur", 87, 48),
+      marker("light.abgebaut", 69, 48, { name: "Abgebaute Lampe" }),
+      marker("fan.werkstatt_absaugung", 12, 25, { draft: true }),
+      marker("light.lager", null, null),
+    ],
+  },
+  { id: "gartenhaus", name: "Gartenhaus", site: "gartenhaus", floor: null, image: null, width: null, height: null, draft: true, markers: [marker("light.gewaechshaus", null, null)] },
+];
 
 const n = (id: string, type: string, x: number, y: number, config: Record<string, unknown>) => ({ id, type, position: [x, y], config });
 const wire = (source: string, target: string, target_port = "in") => ({ id: `${source}-${target}`, source, source_port: "out", target, target_port });

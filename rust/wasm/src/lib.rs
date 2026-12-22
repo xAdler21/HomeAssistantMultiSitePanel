@@ -28,6 +28,7 @@ pub fn version() -> String {
 
 export! {
     sites_normalize => msp_sites::api::sites_normalize [config: &str];
+    sites_check => msp_sites::api::sites_check [config: &str];
     sites_resolve => msp_sites::api::sites_resolve [config: &str, registry: &str];
     sites_diagnose => msp_sites::api::sites_diagnose [config: &str, registry: &str];
     plans_normalize => msp_sites::api::plans_normalize [config: &str];

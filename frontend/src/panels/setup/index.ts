@@ -14,6 +14,7 @@ import {
   type History, type Label, type StoredDraft,
 } from "./logic.ts";
 import { heatingSection } from "./heating/index.ts";
+import { plansSection } from "./plans/index.ts";
 import { renderPreview, renderSites } from "./sites.ts";
 import { styles } from "./styles.ts";
 import { tx } from "./texts.ts";
@@ -72,6 +73,7 @@ const SECTIONS = {
   assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign },
   energy: energySection,
   heating: heatingSection,
+  plans: plansSection,
   transfer: { icon: "mdi:swap-vertical", render: renderTransfer },
   diagnose: { icon: "mdi:stethoscope", render: renderDiagnose, enter: (p) => void loadDiagnose(p) },
 } satisfies Record<string, SectionModule>;

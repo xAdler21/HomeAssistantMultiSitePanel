@@ -42,6 +42,7 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 | Funktion | Eingabe | Ausgabe |
 |---|---|---|
 | `sites_normalize(config)` | `SitesConfig` | `SitesConfig` (normalisiert) oder Fehler mit Issues |
+| `sites_check(config)` (nur WASM) | `SitesConfig` | `{"config": SitesConfig, "issues": [Issue]}`: wie `sites_normalize`, dazu die Warnungen (`duplicate_floor`, `floors_ignored`, `icon_prefix`, `default_domains`); bei Fehlern derselbe Fehler wie `sites_normalize` (Fehler und Warnungen in `issues`) |
 | `sites_resolve(config, registry)` | `SitesConfig`, `Registry` | `{site_id: {"floors": [floor_id], "areas": [area_id], "extra_areas": [area_id]}}`; `extra_areas` = Bereiche aus `areas`, die nicht schon über eine eigene Etage dazugehören |
 | `sites_diagnose(config, registry)` | dito | `[Issue]` (leere Standorte, unbekannte Etagen/Bereiche, doppelte Zuordnung) |
 | `plans_normalize(config)` | `PlansConfig` | `PlansConfig` (normalisiert) oder Fehler mit Issues |
@@ -124,7 +125,9 @@ tragen den View-Pfad im Feld `view` (`multisite-site-card {site, view}`, `multis
 view}`) und navigieren relativ. Lagepläne: je Plan eines Standorts (ohne Entwürfe) eine Karte
 `{"type": "custom:multisite-plan-card", "plan": <id>}` in einer Sektion „Lageplan“ am Ende des Standort-Views; mit
 `floor` einer Etage des Standorts (Modus `floors`) stattdessen am Ende von deren Subview. Pläne ohne oder mit
-unbekanntem Standort erscheinen nicht.
+unbekanntem Standort erscheinen nicht. Ohne Standorte (Entwürfe zählen nicht) steht im View `start` statt der
+Sektion „Standorte“ eine `markdown`-Karte, für Admins mit dem Weg zur Einrichtung. Die `repairs`-Karte
+kommt nur bei `user.is_admin` und braucht keine `visibility` (docs/dashboard.md, „Hinweise“).
 
 Übernahme aus 0.4 (`migrate_v04`, Einzelheiten in `rust/sites/src/migrate.rs`): `standorte` → `sites` (IDs
 werden bei Bedarf umbenannt, Warnung `site_id_changed`; Etagen nach ID oder Name; eine Etage nur beim ersten
@@ -142,8 +145,8 @@ verworfen und als `dropped_keys` gemeldet (auch `favoriten` und `ausblenden`: 1.
 | Funktion | Eingabe | Ausgabe |
 |---|---|---|
 | `energy_normalize(config)` | `EnergyConfig` | `EnergyConfig` oder Fehler (Zyklen, unbekannte Knoten, Kante auf sich selbst, ungültige/doppelte IDs, Heizanlage ohne Kessel-Knoten); anderes Medium an einer Kante ist nur eine Warnung |
-| `energy_diagnose(config)` | `EnergyConfig` | `[Issue]` (Fehler und Warnungen); scheitert nur an kaputtem JSON |
-| `energy_flow(config, values, filter)` | `EnergyConfig`, `{node_id: Watt|null}`, `{"medium": str, "site": str|null}` | `Flow` |
+| `energy_diagnose(config)` | `EnergyConfig` | `[Issue]` (Fehler und Warnungen); scheitert nur an kaputtem JSON. Reicht für die Oberfläche, darum gibt es kein `energy_check` |
+| `energy_flow(config, values, filter)` | `EnergyConfig`, `{node_id: Watt|null}`, `{"medium": str, "site": str|null, "root": str|null}` | `Flow` |
 | `energy_layout(config, filter)` | dito | `{"nodes": {node_id: {"x": f64, "y": f64, "layer": u32}}, "width": f64, "height": f64}`; Hand-Positionen auf x, y ≥ 0 begrenzt |
 | `energy_balance(config, sums, previous, filter)` | `EnergyConfig`, `{node_id: {"in": kWh|null, "out": kWh|null}}` ×2 | `Balance` |
 | `heating_templates()` | – | Vorlagen `ems_esp`, `generic` mit ihren Werten |
@@ -173,6 +176,18 @@ Filter: genau ein Medium (Pflicht); eine Liste, ein fehlendes oder unbekanntes M
 `invalid_filter`. Mit `site` enthält die Ansicht die Knoten des Standorts, ihre Nachkommen ohne eigenen
 Standort (z. B. Heizkreis unter dem Kessel) und alle Vorfahren davon; Rest und Vollständigkeit werden über
 das ganze Medium gerechnet.
+
+Mit `root` (Knoten-ID, `null` oder weggelassen = aus) enthält die Ansicht nur diesen Knoten und seine
+Nachkommen im gewählten Medium; ein Kessel hinter dem Gaszähler gehört also nicht zum Teilbaum von Gas. Regeln:
+
+- Eine ID, die es nicht gibt, die leer ist oder die zu einem anderen Medium gehört, ergibt `invalid_filter`.
+- Mit `site` gilt die Schnittmenge: Knoten der Standort-Ansicht, die im Teilbaum liegen (Vorfahren nur bis
+  zum Startknoten). Sie kann leer sein, das ist kein Fehler. Ob ein Knoten ohne eigenen Standort dazugehört,
+  entscheidet weiter der ganze Graph, auch wenn der vererbende Eltern-Knoten über dem Startknoten liegt.
+- Zyklen erreichen den Filter nicht: Sie sind wie ohne `root` der Fehler `invalid` (`cycle`).
+- Fluss und Bilanz sind ein Ausschnitt des ganzen Bilds: Leistung, Status, Rest, `untracked` und `complete`
+  je Knoten sind dieselben wie ohne `root`. `total` zählt die obersten Knoten mit Wert im Ausschnitt, bei
+  gemessenem Startknoten also genau ihn. Im Layout steht der Startknoten auf Ebene 0.
 
 Woher die Summen kommen, entscheidet das Backend (Recorder-Statistik Typ `change` über den Zeitraum, siehe
 `energy.py`); der Kern rechnet nur.
@@ -309,11 +324,12 @@ custom_components/multisite_panel/
   | `diagnose` (Admin) | – | `{"issues"}` aller Bereiche, Pfade mit Präfix `sites.`, `energy.`, `plans.`, `automaton.<id>.`; zu den Lageplänen auch `missing_image` (Datei fehlt) und `unknown_entity` (Punkt) |
   | `energy/save` (Admin) | `config` | `{"config"}` |
   | `plans/save` (Admin) | `config` (`PlansConfig`) | `{"config"}` normalisiert; Fehler `invalid` mit `issues`; danach Aufräumen der Bilder |
-  | `energy/balance` | `medium`, `period` (`day`/`week`/`month`/`year`), `offset` (≤ 0), `site` | `{"start", "end", "balance"}` |
+  | `energy/balance` | `medium`, `period` (`day`/`week`/`month`/`year`), `offset` (≤ 0), `site` (kein `root`: das nutzt nur die Flusskarte) | `{"start", "end", "balance"}` |
   | `energy/ems_suggest` (Admin) | – | `{"suggestions", "templates"}` |
   | `automaton/list` (Admin) | – | `{"circuits": [Kurzfassung], "catalog": [BlockDef]}` |
   | `automaton/get` (Admin) | `circuit_id` | `{"circuit", "issues"}` |
   | `automaton/save` (Admin) | `circuit` | `{"circuit", "issues"}`; Fehler `invalid` mit `issues` |
+  | `automaton/set_enabled` (Admin) | `circuit_id`, `enabled` (bool) | –; schreibt ins Log (`{"kind": "enabled", "value"}`), der Schalter `switch.automaton_<id>` zieht mit; unbekannte ID: `not_found` |
   | `automaton/delete` (Admin) | `circuit_id` | – |
   | `automaton/subscribe` (Admin) | `circuit_id` | Ereignisse `{"values", "log"}` zuerst vollständig, dann nur Änderungen |
   | `export` (Admin) | `format` (`yaml`/`json`) | `{"text"}` mit `sites`, `energy`, `plans`, `automaton` |

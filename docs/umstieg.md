@@ -9,7 +9,7 @@ Version 1.0 ist ein Neubau. Die Integration heißt weiter `multisite_panel`, dar
    einmalig:
    - `standorte` → Standorte (Etagen werden über ihren Namen den HA-Etagen zugeordnet),
    - `versorgung` → Energie-Topologie (Zähler, Gebäude, Kanten; alle Knoten als „bitte prüfen“ markiert),
-   - `plaene` → werden aufgehoben (für die spätere Lageplan-Karte),
+   - `plaene` → Lagepläne mit Bildern und Punkten,
    - alles andere wird verworfen.
 2. Unter **Einstellungen → Reparaturen** erscheint der Hinweis „Konfiguration aus Version 0.4
    übernommen“ mit allen Hinweisen der Übernahme (z. B. Etagen, die es in HA nicht gibt).
@@ -27,7 +27,8 @@ Version 1.0 ist ein Neubau. Die Integration heißt weiter `multisite_panel`, dar
    bestmöglich übernommen; Standorte ohne Benutzerliste sieht jeder.
 3. **Energie prüfen:** **Multi-Site → Energie**. Jeder übernommene Knoten ist als „bitte prüfen“
    markiert. Sensoren zuordnen und das Häkchen „geprüft“ setzen.
-4. **Dashboard anlegen:** **Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von
+4. **Lagepläne prüfen:** **Multi-Site → Lagepläne**. Pläne ohne Standort erscheinen nirgends im Dashboard.
+5. **Dashboard anlegen:** **Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von
    Grund auf**, öffnen, **Bearbeiten → Rohdaten-Konfigurationseditor** und eintragen:
    ```yaml
    strategy:
@@ -35,7 +36,7 @@ Version 1.0 ist ein Neubau. Die Integration heißt weiter `multisite_panel`, dar
    ```
    Das Dashboard erzeugt sich selbst aus Standorten, Etagen und Räumen. In der Companion-App unter
    **Einstellungen → Companion App → Standard-Dashboard** als Startseite wählen.
-5. **Diagnose:** **Multi-Site → Diagnose** zeigt fehlende Entitäten, leere Standorte, Energie-Knoten
+6. **Diagnose:** **Multi-Site → Diagnose** zeigt fehlende Entitäten, leere Standorte, Energie-Knoten
    ohne Sensoren und Automaton-Fehler.
 
 ## Zurück zu 0.4

@@ -518,6 +518,41 @@ fn start_view() {
 }
 
 #[test]
+fn start_view_without_sites() {
+    // nur ein Entwurf zählt wie kein Standort
+    let mut input =
+        json!({"config": {"sites": [{"id": "birkenweg", "name": "Birkenweg 7", "draft": true}]}});
+    let first = |input: &Value| view(&generate(input), "start")["sections"][0]["cards"][0].clone();
+    let card = |text: &str| json!({"type": "markdown", "content": text});
+    assert_eq!(
+        first(&input),
+        card(
+            "Hier gibt es noch nichts zu sehen. Ein Administrator muss zuerst Standorte einrichten."
+        )
+    );
+    input["user"] = json!({"id": "chef", "is_admin": true});
+    assert_eq!(
+        first(&input),
+        card(
+            "Noch keine Standorte eingerichtet – Einrichtung über **Multi-Site** in der Seitenleiste."
+        )
+    );
+    input["language"] = json!("en");
+    assert_eq!(
+        first(&input),
+        card("No sites set up yet – set them up via **Multi-Site** in the sidebar.")
+    );
+    input["user"]["is_admin"] = json!(false);
+    assert_eq!(
+        first(&input),
+        card("There is nothing to see here yet. An administrator has to set up sites first.")
+    );
+    // mit Standorten keine Karte
+    let start = view(&generate(&self::input()), "start")["sections"].to_string();
+    assert!(!start.contains("markdown"));
+}
+
+#[test]
 fn energy_views() {
     let out = generate(&input());
     let strom = view(&out, "strom");

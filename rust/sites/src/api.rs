@@ -1,18 +1,29 @@
 //! JSON-Schnittstelle für die Hüllen `rust/py` und `rust/wasm` (docs/architektur.md 2.1): JSON-Text rein,
 //! JSON-Text raus, Fehler als `ApiError`.
 
-use msp_common::{ApiError, ApiResult, has_errors, parse, to_json};
+use msp_common::{ApiError, ApiResult, Issue, has_errors, parse, to_json};
+use serde_json::json;
 
 use crate::model::SitesConfig;
 use crate::plans::PlansConfig;
 
 /// Normalisierte `SitesConfig`; bei Hinweisen der Stufe `error` ein Fehler `invalid` mit allen Hinweisen.
 pub fn sites_normalize(config: &str) -> ApiResult<String> {
+    Ok(to_json(&checked(config)?.0))
+}
+
+/// `{"config": SitesConfig, "issues": [Issue]}`: wie `sites_normalize`, dazu die Warnungen.
+pub fn sites_check(config: &str) -> ApiResult<String> {
+    let (config, issues) = checked(config)?;
+    Ok(to_json(&json!({"config": config, "issues": issues})))
+}
+
+fn checked(config: &str) -> ApiResult<(SitesConfig, Vec<Issue>)> {
     let (config, issues) = crate::normalize::normalize(parse("SitesConfig", config)?);
     if has_errors(&issues) {
         return Err(ApiError::invalid(issues));
     }
-    Ok(to_json(&config))
+    Ok((config, issues))
 }
 
 /// `{site_id: {"floors": [..], "areas": [..], "extra_areas": [..]}}`
@@ -90,6 +101,39 @@ mod tests {
         assert_eq!(err["issues"][0]["path"], json!("sites[0].id"));
 
         assert_eq!(sites_normalize("{kaputt").unwrap_err().code, "bad_json");
+    }
+
+    #[test]
+    fn check_returns_warnings() {
+        let config =
+            r#"{"sites": [{"id": " a ", "name": "A", "icon": "home", "floors": ["eg", "eg"]}]}"#;
+        let out = value(&sites_check(config).unwrap());
+        assert_eq!(out["config"], value(&sites_normalize(config).unwrap()));
+        let codes: Vec<_> = (out["issues"].as_array().unwrap().iter())
+            .map(|i| (i["level"].as_str(), i["code"].as_str(), i["path"].as_str()))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                (Some("warning"), Some("icon_prefix"), Some("sites[0].icon")),
+                (
+                    Some("warning"),
+                    Some("duplicate_floor"),
+                    Some("sites[0].floors[1]")
+                ),
+            ]
+        );
+        assert_eq!(value(&sites_check("{}").unwrap())["issues"], json!([]));
+        // Fehler wie bei sites_normalize
+        for bad in [
+            r#"{"sites": [{"id": "A", "name": "", "icon": "home"}]}"#,
+            "{kaputt",
+        ] {
+            assert_eq!(
+                sites_check(bad).unwrap_err(),
+                sites_normalize(bad).unwrap_err()
+            );
+        }
     }
 
     #[test]

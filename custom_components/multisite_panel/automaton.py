@@ -39,7 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 
 EVENT_AUTOMATON = f"{DOMAIN}_automaton"
 SIGNAL_OUTPUT = f"{DOMAIN}_automaton_output"  # (circuit_id, node_id, value)
-SIGNAL_CIRCUITS = f"{DOMAIN}_automaton_circuits"  # Schaltpläne hinzugefügt/entfernt/umbenannt
+SIGNAL_CIRCUITS = f"{DOMAIN}_automaton_circuits"  # Schaltpläne hinzugefügt/entfernt/geändert
 LOG_SIZE = 500
 LOG_PERSIST = 50
 OUTPUT_TYPES = frozenset({"switch_out", "scene_out", "notify_out", "climate_out"})
@@ -169,6 +169,7 @@ class AutomatonRuntime:
         if self.engine is not None:
             self._run("set_enabled", circuit_id, enabled, now_ms())
         self._log(circuit_id, {"kind": "enabled", "value": enabled})
+        async_dispatcher_send(self.hass, SIGNAL_CIRCUITS)
 
     async def async_reload(self) -> None:
         """Dienst automaton_reload: Schaltpläne neu aus dem Store laden (Zustand bleibt erhalten)."""

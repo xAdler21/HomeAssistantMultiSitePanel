@@ -27,13 +27,18 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
 
 | Pfad | Inhalt |
 |---|---|
-| `start` | Kopf: `markdown` „Hallo {{ user }}“. Sektionen: Wetter (nur mit `general.weather`), Standorte (`multisite-site-card` je Standort), Favoriten (Label `general.favorite_label`), Hinweise |
+| `start` | Kopf: `markdown` „Hallo {{ user }}“. Sektionen: Wetter (nur mit `general.weather`), Standorte (`multisite-site-card` je Standort; ohne Standorte stattdessen der Hinweis unten), Favoriten (Label `general.favorite_label`), Hinweise |
 | `orte` | alle `multisite-site-card` |
 | `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich (`extra_areas`: ohne die Bereiche der eigenen Etagen) einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
 | `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |
 | Lagepläne | Sektion „Lageplan“ (`multisite-plan-card` je Plan) am Ende des Standort-Views, bei `floor` einer Etage des Standorts (Modus `floors`) am Ende von deren Subview; ohne Entwürfe und ohne Pläne ohne Standort |
 | `strom` | nur wenn `energy` Knoten mit `medium: electricity` hat: Flusskarte, Bilanzkarte, Verläufe |
 | `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe |
+
+**Ohne Standorte** (auch wenn es nur Entwürfe gibt) steht im View `start` an der Stelle der Standorte eine
+`markdown`-Karte. Admins: „Noch keine Standorte eingerichtet – Einrichtung über **Multi-Site** in der
+Seitenleiste.“ („Multi-Site“ ist `SETUP_PANEL_TITLE` in `const.py`). Alle anderen: „Hier gibt es noch nichts zu
+sehen. Ein Administrator muss zuerst Standorte einrichten.“ Englisch entsprechend. Der View `orte` bleibt leer.
 
 `options.energy: false` lässt `strom` und `waerme` weg. Bereiche ohne angezeigte Geräte bekommen keine
 Sektion, ein leerer Standort-View bleibt bestehen.
@@ -75,6 +80,11 @@ Sektion, ein leerer Standort-View bleibt bestehen.
 - Nur für Admins (`user.is_admin`): `repairs`-Karte mit `hide_empty: true`, Antippen öffnet
   `/config/repairs?historyBack=1`. Automaton-Fehler meldet die Integration als Reparatur-Hinweis; die Karte
   zeigt allerdings alle Reparaturen von HA, nicht nur unsere.
+- Die Karte braucht keine `visibility`: HAs `repairs`-Karte blendet sich bei Benutzern ohne `is_admin` selbst aus
+  (`willUpdate`: `hidden = !user.is_admin || …`, geprüft im gebauten Frontend 20261125.5). Das gilt auch, wenn ein
+  Admin „Kontrolle übernehmen“ wählt und das Dashboard fest gespeichert wird, und auch für später ernannte
+  Admins. Eine `user`-Bedingung mit den Admin-IDs wäre schlechter: Die IDs stünden im gespeicherten Dashboard, das
+  jeder Benutzer lesen kann, und die Liste würde veralten.
 
 ## Kartenformate
 
@@ -215,3 +225,46 @@ mit den Texten 3,6 KB (zusammen 2,3 KB gzip); Lit 15 KB, Karten 10 KB, Strategie
   Standort/Etage und optionalem Pfad, `getStubConfig` mit dem ersten Standort bzw. der ersten Etage (ohne Entwürfe), Einträge in
   `window.customCards` mit Vorschau. Die Konfiguration der Integration teilen sich alle Karten über ein
   gemeinsames Abo je Verbindung (`src/cards/config.ts`).
+
+**Energie- und Heizungskarten** (`src/cards/energy-flow`, `energy-balance`, `heating`): Hüllen wie oben
+(`LazyEnergyCard`), im sections-View volle Breite (`columns: 12`, `min_columns: 6`) und Höhe nach Inhalt, `getCardSize` 6
+(Heizung 8), Einträge in `window.customCards`. Fehlt die Pflichtoption, wirft `setConfig` und HA zeigt eine
+Fehlerkarte. Ein unbekannter Standort oder eine unbekannte Anlage ergibt eine Meldung in der Karte.
+
+| Karte | Option | Bedeutung |
+|---|---|---|
+| `multisite-energy-flow-card` | `medium` (Pflicht) | `electricity`, `heat`, `gas`, `oil`, `wood` oder `water` |
+| | `site` | Standort-ID: nur dessen Teil des Bilds (Filter, architektur.md 2.2); Standard alle |
+| | `root` | Knoten-ID: nur der Teilbaum ab diesem Knoten (Filter `root`); nur per YAML. Der Kern kann es, die Karte reicht es noch nicht durch und zeigt so lange einen Hinweis |
+| `multisite-energy-balance-card` | `medium` (Pflicht) | wie oben |
+| | `site` | Standort-ID, Standard alle |
+| `multisite-heating-card` | `system` (Pflicht) | ID einer Anlage aus `energy.heating_systems` |
+
+- **Fluss:** Layout aus `energy_layout` (neu nur bei geänderter Konfiguration), Werte aus `energy_flow` (neu nur, wenn
+  sich ein Leistungssensor des Mediums ändert). Linienstärke und Tempo der Punkte nach Leistung, Richtung nach
+  Vorzeichen (bei „Bewegung reduzieren“ ohne Animation). Knoten ohne Messung gestrichelt mit Status, geschätzte
+  Werte mit „≈“, „nicht erfasst“ als eigener Knoten. Antippen öffnet „Weitere Infos“ des Leistungssensors. Auf
+  schmalen Karten wird waagerecht gescrollt.
+- **Bilanz:** Tag, Woche, Monat oder Jahr mit Vor und Zurück (startet mit dem laufenden Tag, die Wahl wird nicht
+  gespeichert), Daten aus `energy/balance`; der laufende Zeitraum wird nach 5 Minuten neu geladen. Summen, Balken
+  je Gebäude/Verbraucher, Erzeuger und „nicht erfasst“, Tabelle mit Änderung zum Vorzeitraum (Spalten ohne
+  Werte entfallen), Hinweis auf Knoten mit unvollständig gemessenen Abnehmern. Antippen eines Balkens öffnet
+  „Weitere Infos“ des Energiesensors.
+- **Heizung:** Schema nach der Vorlage der Anlage (`heating_templates`, bei `generic` auch frei benannte Werte): Kessel,
+  darunter Warmwasser und Heizkreise an Vor- und Rücklauf, Außentemperatur im Kopf. Rohre: ab 45 °C heiß, ab
+  30 °C warm, darunter kalt, ohne Wert grau. Laufende Pumpen drehen sich (nicht bei „Bewegung reduzieren“). Nur
+  zugeordnete Werte erscheinen, jeder öffnet beim Antippen „Weitere Infos“.
+- Editor: Medium und Standort bzw. Heizanlage. `getStubConfig`: erstes vorhandene Medium (Reihenfolge wie in der
+  Tabelle) bzw. erste Anlage.
+
+**Lageplan** (`multisite-plan-card {plan}`, `src/cards/plan`): Hülle wie oben, volle Breite (`columns: 12`,
+`min_columns: 6`), Höhe nach Inhalt, `getCardSize` 6. `plan` (Pflicht) ist die ID eines Lageplans, ohne sie wirft
+`setConfig`. Editor: Auswahl des Plans; `getStubConfig`: erster Plan.
+
+- Punkte zeigen Icon und Zustand: an = leuchtend, aus = grau, nicht verfügbar oder unbekannt = gestrichelt.
+  Messwerte stehen immer dabei, Namen ab zweifacher Vergrößerung. Punkte ohne Position und Entwürfe erscheinen nicht.
+- Antippen schaltet Licht, Schalter, Ventilator, `input_boolean`, Luftbefeuchter und Beschattung (cover mit
+  `device_class` awning, blind, curtain, shade oder shutter). Alles andere, auch Schlösser, Alarmanlagen, Tore und
+  cover ohne `device_class`, öffnet „Weitere Infos“, ebenso langes Drücken und Rechtsklick.
+- Vergrößern mit zwei Fingern, den Knöpfen +/− oder Strg+Mausrad (vergrößert auch das Rad allein), Doppeltippen
+  setzt zurück. Ohne Vergrößerung scrollt die Seite normal. Während einer Geste wird nicht neu gezeichnet.

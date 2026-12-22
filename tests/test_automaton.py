@@ -136,6 +136,47 @@ async def test_list_get_delete(hass: HomeAssistant, hass_ws_client: WebSocketGen
     assert hass.states.get("binary_sensor.automaton_hof_licht") is None
 
 
+async def test_set_enabled(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    assert (await _save(client, HOF))["success"]
+    await hass.async_block_till_done()
+    await client.send_json_auto_id({"type": "multisite_panel/automaton/subscribe", "circuit_id": "hof"})
+    assert (await client.receive_json())["success"]
+    assert (await client.receive_json())["event"]["values"]["enabled"] is True
+
+    command = {"type": "multisite_panel/automaton/set_enabled", "circuit_id": "hof"}
+    await client.send_json_auto_id({**command, "enabled": False})
+    assert (await client.receive_json())["event"]["values"]["enabled"] is False
+    log = (await client.receive_json())["event"]["log"]
+    assert [(e["kind"], e["value"]) for e in log] == [("enabled", False)]
+    assert (await client.receive_json())["success"]
+    # Schalter-Entität und Store ziehen mit
+    assert hass.states.get("switch.automaton_hof").state == "off"
+    await client.send_json_auto_id({"type": "multisite_panel/automaton/get", "circuit_id": "hof"})
+    assert (await client.receive_json())["result"]["circuit"]["enabled"] is False
+
+    await client.send_json_auto_id({**command, "circuit_id": "gibt_es_nicht", "enabled": True})
+    result = await client.receive_json()
+    assert not result["success"]
+    assert result["error"]["code"] == "not_found"
+
+
+async def test_set_enabled_requires_admin(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_read_only_access_token: str
+) -> None:
+    await _setup(hass)
+    assert (await _save(await hass_ws_client(hass), HOF))["success"]
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id(
+        {"type": "multisite_panel/automaton/set_enabled", "circuit_id": "hof", "enabled": False}
+    )
+    result = await client.receive_json()
+    assert not result["success"]
+    assert result["error"]["code"] == "unauthorized"
+    assert hass.states.get("switch.automaton_hof").state == "on"
+
+
 async def test_invalid_circuit_rejected(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
     await _setup(hass)
     client = await hass_ws_client(hass)

@@ -4,6 +4,8 @@ import { EnergyBalanceCard } from "./cards/energy-balance/shell.ts";
 import { EnergyFlowCard } from "./cards/energy-flow/shell.ts";
 import { ts } from "./cards/energy-flow/shell-texts.ts";
 import { HeatingCard } from "./cards/heating/shell.ts";
+import { PlanCard } from "./cards/plan/shell.ts";
+import { tps } from "./cards/plan/shell-texts.ts";
 import { FloorCard, SiteCard } from "./cards/shell.ts";
 import { pageLang, td } from "./cards/texts.ts";
 import { VERSION } from "./shared/version.ts";
@@ -34,12 +36,14 @@ if (!customElements.get("multisite-site-card")) {
   customElements.define("multisite-energy-flow-card", EnergyFlowCard);
   customElements.define("multisite-energy-balance-card", EnergyBalanceCard);
   customElements.define("multisite-heating-card", HeatingCard);
+  customElements.define("multisite-plan-card", PlanCard);
   (window.customCards ??= []).push(
     entry("multisite-site-card", (p) => td(pageLang(), `dash.site.${p}`)),
     entry("multisite-floor-card", (p) => td(pageLang(), `dash.floor.${p}`)),
     entry("multisite-energy-flow-card", (p) => ts(pageLang(), `energy.flow.${p}`)),
     entry("multisite-energy-balance-card", (p) => ts(pageLang(), `energy.balance.${p}`)),
     entry("multisite-heating-card", (p) => ts(pageLang(), `energy.heating.${p}`)),
+    entry("multisite-plan-card", (p) => tps(pageLang(), `plan.card.${p}`)),
   );
   console.info(`%c MULTI-SITE %c ${VERSION} `, "color:#fff;background:#03a9f4", "");
 }

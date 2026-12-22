@@ -30,13 +30,17 @@ normalisieren zuerst und scheitern an Fehlern. `null` als Werte oder Summen gilt
 
 ## Filter
 
-`{"medium": str, "site": str | null}` mit genau einem Medium. Eine Liste, ein fehlendes oder unbekanntes
+`{"medium": str, "site": str | null, "root": str | null}` mit genau einem Medium. Eine Liste, ein fehlendes oder unbekanntes
 Medium und `null` als Filter ergeben `ApiError` `invalid_filter` (`energy_flow`, `energy_layout`,
 `energy_balance`). Mit `site`: die Knoten des Standorts, ihre Nachfahren ohne eigenes `site` (Heizkreis und
 Warmwasser unter dem Kessel; Nachfahren mit einem anderen `site` und was darunter hängt nicht) und alle
 Vorgänger davon (damit der versorgende Zähler sichtbar bleibt). Rest, Bilanz, Vollständigkeit und die Rest-Plätze im Layout rechnen trotzdem
 über das ganze Medium: Was ein Zähler an einen anderen Standort liefert und dort gemessen wird, gilt nicht
 als „nicht erfasst“. Die Summe `total` der Bilanz zählt dagegen nur Knoten des Standorts (siehe Bilanz).
+
+Mit `root` (Knoten-ID): nur dieser Knoten und seine Nachfahren im Medium, zusammen mit `site` die Schnittmenge.
+Eine unbekannte ID oder eine aus einem anderen Medium ergibt ebenfalls `invalid_filter`. Einzelheiten in
+architektur.md 2.2.
 
 ## Fluss (`energy_flow`)
 

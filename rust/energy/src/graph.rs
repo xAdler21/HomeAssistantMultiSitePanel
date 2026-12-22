@@ -1,4 +1,4 @@
-//! Teilgraph nach Filter (Medium, Standort) und topologische Reihenfolge.
+//! Teilgraph nach Filter (Medium, Standort, Startknoten) und topologische Reihenfolge.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -6,22 +6,26 @@ use serde::Deserialize;
 
 use crate::model::{EnergyConfig, Medium, Node};
 
-/// `{"medium": str, "site": str | null}`: genau ein Medium (Pflicht). Listen oder ein fehlendes Medium
-/// lehnt die API mit `invalid_filter` ab.
+/// `{"medium": str, "site": str | null, "root": str | null}`: genau ein Medium (Pflicht). Listen, ein
+/// fehlendes Medium oder ein `root`, das es im Medium nicht gibt, lehnt die API mit `invalid_filter` ab.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Filter {
     pub medium: Medium,
     #[serde(default)]
     pub site: Option<String>,
+    /// Startknoten: nur er und seine Nachfahren
+    #[serde(default)]
+    pub root: Option<String>,
 }
 
 impl Filter {
-    /// Gleiches Medium, ohne Standort: Rest und Bilanz rechnen über alle Kinder, auch die anderer
-    /// Standorte (deren Verbrauch ist erfasst, nur nicht sichtbar).
+    /// Gleiches Medium, ohne Standort und Startknoten: Rest und Bilanz rechnen über alle Kinder, auch die
+    /// anderer Standorte (deren Verbrauch ist erfasst, nur nicht sichtbar).
     pub fn medium_only(&self) -> Filter {
         Filter {
             medium: self.medium,
             site: None,
+            root: None,
         }
     }
 }
@@ -29,6 +33,8 @@ impl Filter {
 /// Teilgraph: Knoten in Konfigurationsreihenfolge, Kanten nur zwischen ausgewählten Knoten.
 pub struct Sub<'a> {
     pub nodes: Vec<&'a Node>,
+    /// gehört zum gefilterten Standort (nicht nur als Vorgänger sichtbar); ohne `site` alle
+    pub mine: Vec<bool>,
     pub parents: Vec<Vec<usize>>,
     pub children: Vec<Vec<usize>>,
     /// (von, nach) in Konfigurationsreihenfolge
@@ -38,33 +44,29 @@ pub struct Sub<'a> {
 impl<'a> Sub<'a> {
     /// Knoten des Mediums; mit `site` nur die Knoten des Standorts, ihre Nachfahren ohne eigenes `site`
     /// (Warmwasser unter dem Kessel) und alle Vorgänger davon (damit der versorgende Zähler sichtbar bleibt).
+    /// Mit `root` davon nur der Startknoten und seine Nachfahren (Schnittmenge, kann leer sein).
     pub fn new(cfg: &'a EnergyConfig, filter: &Filter) -> Self {
-        let mut nodes: Vec<&Node> = cfg
-            .nodes
-            .iter()
-            .filter(|n| n.medium == filter.medium)
-            .collect();
+        let medium = (cfg.nodes.iter()).filter(|n| n.medium == filter.medium);
+        let all = Self::link(cfg, medium.collect());
+        let ids = 0..all.nodes.len();
+        let mut mine = vec![true; ids.len()];
+        let mut keep = mine.clone();
         if let Some(site) = &filter.site {
-            let all = Self::link(cfg, nodes);
-            let own = |i: usize| all.nodes[i].site.as_ref() == Some(site);
-            let mine = reach(
-                &all.children,
-                (0..all.nodes.len()).filter(|&i| own(i)),
-                |c| all.nodes[c].site.is_none(),
-            );
-            let keep = reach(
-                &all.parents,
-                (0..all.nodes.len()).filter(|&i| mine[i]),
-                |_| true,
-            );
-            nodes = all
-                .nodes
-                .into_iter()
-                .zip(keep)
-                .filter_map(|(n, k)| k.then_some(n))
-                .collect();
+            let own = |&i: &usize| all.nodes[i].site.as_ref() == Some(site);
+            mine = reach(&all.children, ids.clone().filter(own), |c| {
+                all.nodes[c].site.is_none()
+            });
+            keep = reach(&all.parents, ids.clone().filter(|&i| mine[i]), |_| true);
         }
-        Self::link(cfg, nodes)
+        if let Some(root) = &filter.root {
+            let start = ids.clone().filter(|&i| &all.nodes[i].id == root);
+            let below = reach(&all.children, start, |_| true);
+            keep.iter_mut().zip(below).for_each(|(k, b)| *k &= b);
+        }
+        let kept = || ids.clone().filter(|&i| keep[i]);
+        let mut view = Self::link(cfg, kept().map(|i| all.nodes[i]).collect());
+        view.mine = kept().map(|i| mine[i]).collect();
+        view
     }
 
     fn link(cfg: &EnergyConfig, nodes: Vec<&'a Node>) -> Self {
@@ -74,6 +76,7 @@ impl<'a> Sub<'a> {
             .map(|(i, n)| (n.id.as_str(), i))
             .collect();
         let mut sub = Sub {
+            mine: vec![true; nodes.len()],
             parents: vec![Vec::new(); nodes.len()],
             children: vec![Vec::new(); nodes.len()],
             edges: Vec::new(),
@@ -202,5 +205,63 @@ mod tests {
             ["netz", "zaehler_birkenweg", "werkstatt", "pv_halle"]
         );
         assert_eq!(sub.edges.len(), 3);
+    }
+
+    #[test]
+    fn root_keeps_subtree_of_the_medium() {
+        let cfg = beispiel();
+        let view = |f: &str| ids(&Sub::new(&cfg, &filter(f)));
+        // Startknoten einschließlich, ohne seine Vorgänger (netz) und Geschwister
+        assert_eq!(
+            view(r#"{"medium": "electricity", "root": "zaehler_birkenweg"}"#),
+            [
+                "zaehler_birkenweg",
+                "gaestehaus",
+                "werkstatt",
+                "pv_halle",
+                "wallbox"
+            ]
+        );
+        assert_eq!(
+            view(r#"{"medium": "electricity", "root": "wallbox"}"#),
+            ["wallbox"]
+        );
+        // nur im gewählten Medium: der Kessel hinter dem Gaszähler gehört zur Wärme
+        assert_eq!(
+            view(r#"{"medium": "gas", "root": "gaszaehler"}"#),
+            ["gaszaehler"]
+        );
+        assert_eq!(view(r#"{"medium": "gas", "root": null}"#), ["gaszaehler"]);
+    }
+
+    #[test]
+    fn root_and_site_intersect() {
+        let cfg = beispiel();
+        let view = |f: &str| ids(&Sub::new(&cfg, &filter(f)));
+        // Vorgänger des Standorts nur bis zum Startknoten
+        assert_eq!(
+            view(r#"{"medium": "electricity", "site": "am_feld", "root": "zaehler_birkenweg"}"#),
+            ["zaehler_birkenweg", "werkstatt", "pv_halle"]
+        );
+        // Warmwasser ohne eigenes `site` erbt es vom Kessel, auch wenn der über dem Startknoten liegt
+        assert_eq!(
+            view(r#"{"medium": "heat", "site": "lindenstrasse", "root": "ww_4a"}"#),
+            ["ww_4a"]
+        );
+        assert!(
+            view(r#"{"medium": "electricity", "site": "am_feld", "root": "gaestehaus"}"#)
+                .is_empty()
+        );
+    }
+
+    /// Über die API kommt kein Zyklus an (`cycle` ist ein Fehler), der Teilgraph endet trotzdem.
+    #[test]
+    fn root_in_cycle_terminates() {
+        let mut cfg = beispiel();
+        cfg.edges.push(
+            serde_json::from_value(serde_json::json!({"from": "haus_4a", "to": "hk1_4a"})).unwrap(),
+        );
+        let sub = Sub::new(&cfg, &filter(r#"{"medium": "heat", "root": "hk1_4a"}"#));
+        assert_eq!(ids(&sub), ["hk1_4a", "haus_4a"]);
     }
 }

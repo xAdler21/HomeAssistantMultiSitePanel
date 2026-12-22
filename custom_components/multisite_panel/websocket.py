@@ -308,6 +308,26 @@ async def ws_automaton_save(
 
 @websocket_api.require_admin
 @websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "multisite_panel/automaton/set_enabled",
+        probatio.Required("circuit_id"): str,
+        probatio.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+@_with_data
+async def ws_automaton_set_enabled(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], data: MultisiteData
+) -> None:
+    if msg["circuit_id"] not in data.automaton.circuits:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Schaltplan nicht gefunden")
+        return
+    await data.automaton.async_set_enabled(msg["circuit_id"], msg["enabled"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
     {probatio.Required("type"): "multisite_panel/automaton/delete", probatio.Required("circuit_id"): str}
 )
 @websocket_api.async_response
@@ -358,6 +378,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_automaton_list,
         ws_automaton_get,
         ws_automaton_save,
+        ws_automaton_set_enabled,
         ws_automaton_delete,
         ws_automaton_subscribe,
     ):

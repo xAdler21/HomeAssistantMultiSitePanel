@@ -64,8 +64,6 @@ class CircuitSwitch(SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._runtime.async_set_enabled(self._circuit_id, True)
-        self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._runtime.async_set_enabled(self._circuit_id, False)
-        self.async_write_ha_state()

@@ -32,3 +32,5 @@ Die Logik (Automaton, Energie, Standorte) ist in **Rust** geschrieben und läuft
 Ab Home Assistant 2026.11 über den **Marketplace**: **Einstellungen → Marketplace → Aus Link hinzufügen** → `https://github.com/xAdler21/HomeAssistantMultiSitePanel`. Installiert wird die ZIP aus dem jeweiligen Release (sie enthält den Rust-Kern für HA OS auf x86_64 und ARM).
 
 Danach Home Assistant neu starten und **Einstellungen → Geräte & Dienste → Integration hinzufügen → „Multi-Site Panel“**.
+
+Wie es danach weitergeht, steht in der [Anleitung zur Einrichtung](docs/einrichtung.md).

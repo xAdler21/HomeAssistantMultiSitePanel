@@ -106,6 +106,9 @@ struct Texts {
     power: &'static str,
     energy: &'static str,
     plan: &'static str,
+    /// Start-View ohne Standorte, für Admins mit dem Namen des Panels in der Seitenleiste (const.py)
+    no_sites_admin: &'static str,
+    no_sites: &'static str,
 }
 
 const DE: Texts = Texts {
@@ -122,6 +125,8 @@ const DE: Texts = Texts {
     power: "Leistung",
     energy: "Energie",
     plan: "Lageplan",
+    no_sites_admin: "Noch keine Standorte eingerichtet – Einrichtung über **Multi-Site** in der Seitenleiste.",
+    no_sites: "Hier gibt es noch nichts zu sehen. Ein Administrator muss zuerst Standorte einrichten.",
 };
 
 const EN: Texts = Texts {
@@ -138,6 +143,8 @@ const EN: Texts = Texts {
     power: "Power",
     energy: "Energy",
     plan: "Floor plan",
+    no_sites_admin: "No sites set up yet – set them up via **Multi-Site** in the sidebar.",
+    no_sites: "There is nothing to see here yet. An administrator has to set up sites first.",
 };
 
 const ELECTRICITY: &str = "electricity";
@@ -247,7 +254,14 @@ impl<'a> Gen<'a> {
             ]));
         }
         let sites = self.site_cards();
-        if !sites.is_empty() {
+        if sites.is_empty() {
+            let text = if self.input.user.is_admin {
+                t.no_sites_admin
+            } else {
+                t.no_sites
+            };
+            sections.push(section(vec![json!({"type": "markdown", "content": text})]));
+        } else {
             sections.push(titled(t.sites, sites));
         }
         let favorites: Vec<Value> = (self.listed.iter())
@@ -283,7 +297,8 @@ impl<'a> Gen<'a> {
             );
         }
         if self.input.user.is_admin {
-            // Automaton-Fehler stehen als Reparatur-Hinweise in HA (automaton.py)
+            // Automaton-Fehler stehen als Reparatur-Hinweise in HA (automaton.py). Ohne `visibility`: die
+            // Karte blendet sich bei Nicht-Admins selbst aus, auch nach „Kontrolle übernehmen“.
             hints.push(json!({"type": "repairs", "hide_empty": true,
                               "tap_action": {"action": "navigate", "navigation_path": "/config/repairs?historyBack=1"}}));
         }
