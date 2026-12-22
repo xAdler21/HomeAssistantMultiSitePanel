@@ -20,7 +20,6 @@ ROOT = Path(__file__).parents[1]
 HA = "http://localhost:8123"
 CLIENT = f"{HA}/"
 DASHBOARD = "msp-probe"
-NAVBAR = "https://github.com/joseluis9595/lovelace-navbar-card/releases/download/v1.8.0/navbar-card.js"
 HOME_BAR = 34  # Rand unten am iPhone
 
 # In der Seite: Etagen, Bereiche und Entitäten anlegen, 0.4 importieren, Plan, Schaltplan und Dashboard speichern
@@ -214,13 +213,8 @@ def login() -> dict[str, Any]:
 
 
 def check_navbar(page: Page, views: list[str], look: Any) -> list[str]:
-    """navbar-card eintragen; alle Ansichten mit den Rändern eines iPhones ansehen."""
+    """navbar-card (liegt durch ha_probe.py in www) eintragen; alle Ansichten mit den Rändern eines iPhones ansehen."""
     problems: list[str] = []
-    with urlopen(NAVBAR, timeout=60) as response:
-        source = response.read()
-    page.context.route(
-        "**/local/navbar-card.js", lambda r: r.fulfill(body=source, content_type="text/javascript")
-    )
     create = {"type": "lovelace/resources/create", "res_type": "module", "url": "/local/navbar-card.js"}
     page.evaluate("(msg) => document.querySelector('home-assistant').hass.callWS(msg)", create)
     cdp = page.context.new_cdp_session(page)

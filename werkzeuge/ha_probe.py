@@ -14,7 +14,8 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).parents[1]
 URL = "http://localhost:8123/multisite_panel/dist/"
-# demo und input_boolean braucht ha_browser.py
+# www, demo und input_boolean braucht ha_browser.py
+NAVBAR = "https://github.com/joseluis9595/lovelace-navbar-card/releases/download/v1.8.0/navbar-card.js"
 YAML = """
 frontend:
 config:
@@ -68,6 +69,9 @@ def docker(*args: str) -> str:
 def main(package: str, image: str) -> None:
     config = Path(tempfile.mkdtemp())
     (config / ".storage").mkdir()
+    (config / "www").mkdir()
+    with urlopen(NAVBAR, timeout=60) as response:
+        (config / "www" / "navbar-card.js").write_bytes(response.read())
     shutil.copytree(package, config / "custom_components" / "multisite_panel")
     (config / "configuration.yaml").write_text(YAML, encoding="utf-8")
     store(config, "core.config_entries", 5, {"entries": [ENTRY]})
