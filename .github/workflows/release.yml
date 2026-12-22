@@ -5,6 +5,9 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  # Probebau (nur Artefakt, kein Release), wenn sich dieser Ablauf ändert
+  push:
+    paths: [.github/workflows/release.yml]
 
 permissions:
   contents: write
