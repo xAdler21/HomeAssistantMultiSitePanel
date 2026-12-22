@@ -14,6 +14,18 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).parents[1]
 URL = "http://localhost:8123/multisite_panel/dist/"
+# demo und input_boolean braucht ha_browser.py
+YAML = """
+frontend:
+config:
+demo:
+input_boolean:
+  probe:
+logger:
+  default: warning
+  logs:
+    custom_components.multisite_panel: debug
+"""
 STAMP = "2026-01-01T00:00:00+00:00"
 ENTRY = {
     "created_at": STAMP,
@@ -57,8 +69,7 @@ def main(package: str, image: str) -> None:
     config = Path(tempfile.mkdtemp())
     (config / ".storage").mkdir()
     shutil.copytree(package, config / "custom_components" / "multisite_panel")
-    logger = "logger:\n  default: warning\n  logs:\n    custom_components.multisite_panel: debug\n"
-    (config / "configuration.yaml").write_text("frontend:\nconfig:\n" + logger, encoding="utf-8")
+    (config / "configuration.yaml").write_text(YAML, encoding="utf-8")
     store(config, "core.config_entries", 5, {"entries": [ENTRY]})
     old = json.loads((ROOT / "rust/sites/tests/fixtures/v04_beispiel.json").read_text(encoding="utf-8"))
     store(config, "multisite_panel.config", 1, {"config": old})

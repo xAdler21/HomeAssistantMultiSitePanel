@@ -1,0 +1,223 @@
+# ruff: noqa: E501 (JavaScript in Texten)
+"""Öffnet das per ha_probe.py gestartete HA im Browser (iPhone-Größe) und ruft alle Seiten auf (in GitHub Actions).
+
+Meldet sich über das Onboarding an, legt erfundene Etagen, Bereiche, Lageplan, Schaltplan und Dashboard an.
+Fehler: JS-Fehler der eigenen Dateien, Fehlerkarten, nicht geladene Karten, ein Schaltplan, der nicht schaltet.
+Aufruf: python werkzeuge/ha_browser.py <Ordner für Bildschirmfotos>
+"""
+
+import json
+from pathlib import Path
+import secrets
+import sys
+from typing import Any
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import Page, sync_playwright
+
+ROOT = Path(__file__).parents[1]
+HA = "http://localhost:8123"
+CLIENT = f"{HA}/"
+DASHBOARD = "msp-probe"
+
+# In der Seite: Etagen, Bereiche und Entitäten anlegen, 0.4 importieren, Plan, Schaltplan und Dashboard speichern
+PREPARE = """
+async ([v04, dashboard]) => {
+  const root = document.querySelector("home-assistant");
+  const ws = (msg) => root.hass.callWS(msg);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const old = JSON.parse(v04);
+  const areas = [];
+  const area = async (name, floor_id) => {
+    const known = Object.values(root.hass.areas).find((a) => a.name === name);
+    const a = known ?? (await ws({ type: "config/area_registry/create", name }));
+    if (floor_id) await ws({ type: "config/area_registry/update", area_id: a.area_id, floor_id });
+    areas.push(a.area_id);
+  };
+  for (const site of old.standorte) {
+    for (const floor of site.etagen ?? []) {
+      const name = floor.id ?? floor;
+      const f = await ws({ type: "config/floor_registry/create", name });
+      await area(`${name} vorne`, f.floor_id);
+      await area(`${name} hinten`, f.floor_id);
+    }
+    for (const name of site.bereiche ?? []) await area(name);
+  }
+  const entities = await ws({ type: "config/entity_registry/list" });
+  const usable = entities.filter((e) => e.platform === "demo" && !e.disabled_by);
+  for (const [i, e] of usable.entries())
+    await ws({ type: "config/entity_registry/update", entity_id: e.entity_id, area_id: areas[i % areas.length] });
+  const imported = await ws({ type: "multisite_panel/import", text: v04, source: "v04" });
+
+  const canvas = Object.assign(document.createElement("canvas"), { width: 1200, height: 800 });
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#8a8";
+  g.fillRect(0, 0, 1200, 800);
+  const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+  const upload = await root.hass.fetchWithAuth("/api/multisite_panel/image", {
+    method: "POST", body: blob, headers: { "Content-Type": "image/png" },
+  });
+  const { file } = await upload.json();
+  const light = usable.find((e) => e.entity_id.startsWith("light.")).entity_id;
+  const marker = { entity_id: light, x: 40, y: 40, name: null, icon: null };
+  const plan = { id: "hof", name: "Hof", site: old.standorte[0].id, floor: null, image: file, width: 1200, height: 800 };
+  await ws({ type: "multisite_panel/plans/save", config: { plans: [{ ...plan, markers: [marker] }] } });
+
+  await root.hass.callService("light", "turn_off", { entity_id: light });
+  const node = (id, type, x, config) => ({ id, type, position: [x, 0], config });
+  await ws({
+    type: "multisite_panel/automaton/save",
+    circuit: {
+      id: "probe", name: "Probe", category: "light",
+      nodes: [
+        node("ein", "entity", 0, { entity_id: "input_boolean.probe", mode: "on_like" }),
+        node("licht", "switch_out", 300, { target: { entity_id: [light] } }),
+      ],
+      edges: [{ id: "a", source: "ein", source_port: "out", target: "licht", target_port: "in" }],
+    },
+  });
+  await root.hass.callService("input_boolean", "turn_on", { entity_id: "input_boolean.probe" });
+  await sleep(2000);
+  const switched = root.hass.states[light].state;
+
+  await ws({ type: "lovelace/dashboards/create", url_path: dashboard, title: "Zuhause", mode: "storage" });
+  await ws({ type: "lovelace/config/save", url_path: dashboard, config: { strategy: { type: "custom:multisite" } } });
+  return { light, switched, entities: usable.length, issues: imported.issues };
+}
+"""
+
+# In der Seite: alle Elemente samt Shadow-DOM durchsehen
+SCAN = """
+() => {
+  const bad = [];
+  let own = 0;
+  const views = [];
+  const walk = (root) => {
+    for (const el of root.querySelectorAll("*")) {
+      const tag = el.localName;
+      if (tag === "hui-error-card" || tag === "hui-error-badge" || tag === "hui-error-section")
+        bad.push(`${tag}: ${JSON.stringify(el._config ?? {}).slice(0, 300)}`);
+      if (tag.startsWith("multisite-")) {
+        own++;
+        if (!customElements.get(tag)) bad.push(`${tag}: nicht geladen`);
+        const error = el.shadowRoot?.querySelector("ha-alert[alert-type=error], .msg.error");
+        if (error) bad.push(`${tag}: ${error.textContent.trim().slice(0, 200)}`);
+      }
+      if (tag === "hui-root") views.push(...(el.lovelace?.config?.views ?? []).map((v) => v.path));
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  return { bad, own, views, width: document.documentElement.scrollWidth };
+}
+"""
+
+
+def post(path: str, data: bytes, content_type: str, token: str = "") -> dict[str, Any]:
+    headers = {"Content-Type": content_type}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    with urlopen(Request(HA + path, data, headers), timeout=30) as response:
+        result: dict[str, Any] = json.load(response)
+    return result
+
+
+def login() -> dict[str, Any]:
+    """Legt den ersten Benutzer an und beendet das Onboarding."""
+
+    def step(name: str, data: dict[str, Any], token: str = "") -> dict[str, Any]:
+        return post(f"/api/onboarding/{name}", json.dumps(data).encode(), "application/json", token)
+
+    user = {"name": "Probe", "username": "probe", "password": secrets.token_urlsafe(), "language": "de"}
+    code = step("users", {**user, "client_id": CLIENT})["auth_code"]
+    form = {"grant_type": "authorization_code", "code": code, "client_id": CLIENT}
+    tokens = post("/auth/token", urlencode(form).encode(), "application/x-www-form-urlencoded")
+    access = tokens["access_token"]
+    step("core_config", {}, access)
+    step("analytics", {}, access)
+    step("integration", {"client_id": CLIENT, "redirect_uri": CLIENT}, access)
+    return {**tokens, "hassUrl": HA, "clientId": CLIENT, "expires": 4102444800000}
+
+
+def run(page: Page, shots: Path) -> list[str]:
+    problems: list[str] = []
+    page.on("pageerror", lambda e: problems.append(f"JS-Fehler auf {page.url}: {e} {e.stack or ''}"[:900]))
+
+    def console(message: Any) -> None:
+        if message.type == "error":
+            print("Konsole:", page.url, message.text[:400], message.location.get("url"))
+            if "multisite" in message.text + str(message.location.get("url")):
+                problems.append(f"Konsole auf {page.url}: {message.text[:400]}")
+
+    page.on("console", console)
+
+    def visit(path: str, name: str, own: bool = True) -> dict[str, Any]:
+        page.goto(HA + path)
+        page.wait_for_timeout(5000)
+        return look(name, own)
+
+    def look(name: str, own: bool = True) -> dict[str, Any]:
+        page.screenshot(path=shots / f"{name}.png")
+        found: dict[str, Any] = page.evaluate(SCAN)
+        print(name, "eigene Elemente:", found["own"], "Breite:", found["width"])
+        problems.extend(f"{name}: {b}" for b in found["bad"])
+        if own and not found["own"]:
+            problems.append(f"{name}: keine eigenen Elemente")
+        if found["width"] > page.viewport_size["width"]:
+            problems.append(f"{name}: Seite ist {found['width']} px breit")
+        return found
+
+    page.goto(HA)
+    page.wait_for_function("document.querySelector('home-assistant')?.hass?.states", timeout=60000)
+    v04 = (ROOT / "rust/sites/tests/fixtures/v04_beispiel.json").read_text(encoding="utf-8")
+    prepared = page.evaluate(PREPARE, [v04, DASHBOARD])
+    print("Vorbereitet:", json.dumps(prepared, ensure_ascii=False))
+    if prepared["switched"] != "on":
+        problems.append(f"Schaltplan hat {prepared['light']} nicht eingeschaltet")
+
+    views = visit(f"/{DASHBOARD}/start", "dashboard-start")["views"]
+    print("Ansichten:", views)
+    if len(views) < 5:
+        problems.append(f"Dashboard hat nur die Ansichten {views}")
+    for view in views[1:]:
+        visit(f"/{DASHBOARD}/{view}", f"dashboard-{view}", own=False)
+
+    visit("/multisite", "einrichtung")
+    sections = page.locator('multisite-setup-panel select[aria-label="Bereich"]')
+    for section in sections.locator("option").evaluate_all("(os) => os.map((o) => o.value)"):
+        sections.select_option(section)
+        page.wait_for_timeout(1500)
+        look(f"einrichtung-{section}")
+
+    visit("/automaton", "automaton")
+    page.locator("multisite-automaton-panel").get_by_text("Probe", exact=True).first.click()
+    page.wait_for_timeout(4000)
+    look("automaton-schaltplan")
+    return problems
+
+
+def main(folder: str) -> None:
+    shots = Path(folder)
+    shots.mkdir(parents=True, exist_ok=True)
+    tokens = login()
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome")
+        context = browser.new_context(
+            viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, locale="de-DE"
+        )
+        script = f"localStorage.setItem('hassTokens', {json.dumps(json.dumps(tokens))})"
+        context.add_init_script(script)
+        page = context.new_page()
+        try:
+            problems = run(page, shots)
+        except Exception:
+            page.screenshot(path=shots / "abbruch.png")
+            raise
+        browser.close()
+    print("\n".join(problems) or "OK: keine Fehler im Browser")
+    sys.exit(bool(problems))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

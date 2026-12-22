@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   # Probebau (nur Artefakt, kein Release), wenn sich dieser Ablauf ändert
   push:
-    paths: [.github/workflows/release.yml, werkzeuge/ha_probe.py]
+    paths: [.github/workflows/release.yml, werkzeuge/ha_*.py]
 
 permissions:
   contents: write
@@ -94,6 +94,18 @@ jobs:
           name: multisite_panel
       - run: unzip -q multisite_panel.zip -d paket
       - run: python3 werkzeuge/ha_probe.py paket ghcr.io/home-assistant/home-assistant:${{ matrix.ha }}
+      # Chrome ist nur auf dem x86-Rechner vorinstalliert
+      - name: Oberfläche im Browser
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv" && . "$RUNNER_TEMP/venv/bin/activate"
+          pip install -q playwright
+          python werkzeuge/ha_browser.py bilder
+      - uses: actions/upload-artifact@v5
+        if: always() && matrix.os == 'ubuntu-latest'
+        with:
+          name: bilder
+          path: bilder
 
   publish:
     name: An das Release hängen
