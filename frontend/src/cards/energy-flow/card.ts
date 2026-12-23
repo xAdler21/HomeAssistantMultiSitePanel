@@ -139,7 +139,11 @@ class FlowCardContent extends EnergyBase {
           const node = nodes.get(id);
           if (!at || !node) return nothing;
           const value = this.#value(f.status, f.power, node, lang);
-          return framed(id) ? this.#frameHead(at, node, f.status === "none" || f.status === "planned" ? "" : value) : this.#node(at, node.name || id, f.status, value, node.sensors.power);
+          if (!framed(id)) return this.#node(at, node.name || id, f.status, value, node.sensors.power);
+          // Kopfzeile teilt sich den Platz mit dem Namen: nur die Zahl, alles Weitere im Titel
+          const own = f.status !== "none" && f.status !== "planned";
+          const short = f.power === null ? (own ? "–" : "") : this.#value(f.status === "partial" ? "ok" : f.status, f.power, node, lang);
+          return this.#frameHead(at, node, short, own ? value : short);
         })}
         ${rests.map((r) => this.#node(layout.nodes[r.to], te(this.hass, "energy.untracked"), "rest", formatPower(r.power ?? 0, lang)))}
       </svg>
@@ -201,10 +205,10 @@ class FlowCardContent extends EnergyBase {
   }
 
   /** Kopfzeile einer Gruppe: Name links, Summe rechts */
-  #frameHead(at: Place, node: EnergyNode, value: string) {
+  #frameHead(at: Place, node: EnergyNode, value: string, title: string) {
     const open = node.sensors.power ? () => this.moreInfo(node.sensors.power) : nothing;
     return svg`<g transform="translate(${at.x} ${at.y})" class=${open === nothing ? "" : "tap"} @click=${open}>
-      <title>${node.name || node.id}${value ? `: ${value}` : ""}</title>
+      <title>${node.name || node.id}${title ? `: ${title}` : ""}</title>
       <text class="name" x="20" y="26">${clip(node.name || node.id, Math.floor((at.width - 40) / 7.5) - value.length)}</text>
       <text class="value" x=${at.width - 20} y="26" text-anchor="end">${value}</text>
     </g>`;

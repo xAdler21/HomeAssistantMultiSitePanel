@@ -117,7 +117,7 @@ pub fn balance(
         }
         if has || covered[v] {
             for &c in &view.children[v] {
-                covered[c] = true;
+                covered[c] |= view.supply(c).contains(&v);
             }
         }
     }
@@ -171,6 +171,22 @@ mod tests {
         assert!(b.nodes["z"].complete);
         assert_eq!(b.nodes["z"].untracked, Some(20.0));
         assert_eq!(b.total.input, Some(100.0));
+    }
+
+    /// Ein Mitglied mit eigener Leitung zählt dort, auch in der Summe
+    #[test]
+    fn total_counts_members_with_an_own_wire() {
+        let node = |id: &str, kind: &str, measurement: &str| json!({"id": id, "medium": "electricity", "kind": kind, "measurement": measurement});
+        let cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [node("z", "meter", "full"), node("netz2", "grid", "none"), node("g", "group", "none"),
+                      node("halle", "building", "full"), node("haus", "building", "full")],
+            "edges": [{"from": "z", "to": "g"}, {"from": "g", "to": "halle"}, {"from": "g", "to": "haus"}, {"from": "netz2", "to": "haus"}]
+        }))
+        .unwrap();
+        let now = sums(json!({"z": {"in": 100.0}, "halle": {"in": 90.0}, "haus": {"in": 50.0}}));
+        let b = balance(&cfg, &now, &BTreeMap::new(), &electricity());
+        assert_eq!(b.nodes["z"].untracked, Some(10.0));
+        assert_eq!(b.total.input, Some(150.0));
     }
 
     #[test]

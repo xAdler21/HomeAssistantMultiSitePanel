@@ -97,14 +97,15 @@ export function renameNode(cfg: EnergyConfig, index: number, next: string): Ener
   };
 }
 
-/** Entfernt den Knoten und seine Kanten (nur bei eindeutiger ID). Was eine Gruppe versorgt, versorgt danach ihre Mitglieder. Heizanlagen bleiben; die Prüfung meldet den fehlenden Kessel. */
+/** Entfernt den Knoten und seine Kanten (nur bei eindeutiger ID). Was eine Gruppe versorgt, versorgt danach ihre Mitglieder ohne eigene Leitung. Heizanlagen bleiben; die Prüfung meldet den fehlenden Kessel. */
 export function removeNode(cfg: EnergyConfig, index: number): EnergyConfig {
   const id = cfg.nodes[index]?.id;
   if (id === undefined) return cfg;
   const drop = unique(cfg, index, id);
   if (drop && cfg.nodes[index].kind === "group") {
     const parents = parentsOf(cfg, id);
-    cfg = childrenOf(cfg, id).reduce((c, child) => setParents(c, child, [...parentsOf(c, child), ...parents]), cfg);
+    const wired = (child: string) => parentsOf(cfg, child).some((p) => cfg.nodes.some((n) => n.id === p && n.kind !== "group"));
+    cfg = childrenOf(cfg, id).filter((child) => !wired(child)).reduce((c, child) => setParents(c, child, [...parentsOf(c, child), ...parents]), cfg);
   }
   return { ...cfg, nodes: cfg.nodes.filter((_, k) => k !== index), edges: drop ? cfg.edges.filter((e) => e.from !== id && e.to !== id) : cfg.edges };
 }

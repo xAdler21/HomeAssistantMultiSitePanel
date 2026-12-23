@@ -60,7 +60,13 @@ export function renderEnergy(p: SetupPanel) {
 }
 
 /** Alle Plätze des Reiters festschreiben, damit sich bei einer Änderung nichts neu ordnet */
-const freeze = (p: SetupPanel, cfg: EnergyConfig) => JSON.parse(p.core!.energy_move(JSON.stringify(cfg), JSON.stringify(TABS[es(p).tab].media), "{}")) as EnergyConfig;
+const freeze = (p: SetupPanel, cfg: EnergyConfig): EnergyConfig => {
+  try {
+    return JSON.parse(p.core!.energy_move(JSON.stringify(cfg), JSON.stringify(TABS[es(p).tab].media), "{}"));
+  } catch {
+    return cfg; // Entwurf mit falschen Typen: Löschen muss trotzdem gehen
+  }
+};
 
 function whiteboard(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
   const s = es(p);
@@ -114,6 +120,10 @@ function whiteboard(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
     edges: cfg.edges.filter((e) => places[e.from] && places[e.to] && byId.get(e.from)?.kind !== "group").map((e) => ({ from: e.from, to: e.to, color: color(byId.get(e.from)) })),
     selected: s.picked,
     removeLabel: te(h, "setup.energy.disconnect"),
+    onNudge: (to) => {
+      const at = JSON.parse(core.energy_board(json(cfg), json(media), json(to))) as typeof places;
+      edit(p, { ...cfg, nodes: cfg.nodes.map((n) => (at[n.id] ? { ...n, position: { ...n.position, x: at[n.id].x, y: at[n.id].y } } : n)) }, "board-keys");
+    },
     onMove: (to, done) => {
       s.drag = done ? {} : to;
       if (done) edit(p, JSON.parse(core.energy_move(json(cfg), json(media), json(to))) as EnergyConfig);
@@ -243,7 +253,9 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
   const key = (field: string) => `nodes[${i}].${field}`;
   const set = (patch: Partial<EnergyNode>, k?: string) => edit(p, { ...cfg, nodes: cfg.nodes.map((n, j) => (j === i ? { ...n, ...patch } : n)) }, k);
   const changeKind = (kind: string) => {
-    const base = kind === "group" ? { ...cfg, edges: cfg.edges.filter((e) => e.to !== node.id || cfg.nodes.find((n) => n.id === e.from)?.kind !== "group") } : cfg;
+    // Gruppen gehören zu keiner Gruppe: deren Versorgung direkt übernehmen
+    const own = parents.filter((id) => !grouped(id));
+    const base = kind === "group" ? setParents(cfg, node.id, own.length ? own : [...new Set(parents.flatMap((id) => parentsOf(cfg, id)))]) : cfg;
     edit(p, { ...base, nodes: base.nodes.map((n, j) => (j === i ? { ...n, kind } : n)) });
   };
   const setSensor = (patch: Partial<EnergyNode["sensors"]>) => set({ sensors: { ...node.sensors, ...patch } });

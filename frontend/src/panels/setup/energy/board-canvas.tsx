@@ -35,6 +35,8 @@ export interface BoardView {
   removeLabel: string;
   /** `done`: losgelassen */
   onMove(positions: Record<string, [number, number]>, done: boolean): void;
+  /** Pfeiltasten: nur ein neuer Platz, die Zugehörigkeit zu Gruppen bleibt */
+  onNudge(positions: Record<string, [number, number]>): void;
   onSelect(ids: string[]): void;
   onConnect(from: string, to: string): void;
   onDelete(nodes: string[], edges: { from: string; to: string }[]): void;
@@ -102,7 +104,7 @@ function Canvas(p: BoardView & { api: Api }) {
   const measured = useRef(new Map<string, Dimensions>());
   const [, remeasured] = useState(0);
   const [wire, setWire] = useState("");
-  const moved = useRef(false);
+  const moved = useRef<"" | "drag" | "key">("");
   const host = useRef<HTMLDivElement>(null);
   const selection = useRef(new Set(p.selected));
   selection.current = new Set(p.selected);
@@ -116,7 +118,11 @@ function Canvas(p: BoardView & { api: Api }) {
 
   // Fläche wird schmaler oder breiter (Formular daneben, Fenster): wieder alles zeigen
   useEffect(() => {
-    const size = new ResizeObserver(() => void rf.fitView(FIT));
+    let width = 0; // nur die Breite: Die Höhe ändert auch eine Bildschirmtastatur
+    const size = new ResizeObserver(([e]) => {
+      if (e.contentRect.width !== width) void rf.fitView(FIT);
+      width = e.contentRect.width;
+    });
     size.observe(host.current!);
     return () => size.disconnect();
   }, [rf]);
@@ -163,13 +169,14 @@ function Canvas(p: BoardView & { api: Api }) {
     };
     const [dragged, placed] = [at(true), at(false)];
     if (Object.keys(dragged).length) {
-      moved.current = true;
+      moved.current = "drag";
       p.onMove(dragged, false);
     }
     // Ende des Ziehens (auch vom zweiten Finger abgebrochen) oder ein Schritt mit den Pfeiltasten
     if (moved.current && Object.keys(placed).length) {
-      moved.current = false;
-      p.onMove(placed, true);
+      if (moved.current === "key") p.onNudge(placed);
+      else p.onMove(placed, true);
+      moved.current = "";
     }
     const select = changes.getByType("select");
     if (select.length) {
@@ -184,7 +191,7 @@ function Canvas(p: BoardView & { api: Api }) {
     if (resized) remeasured((v) => v + 1);
   };
   return (
-    <div className="flow" ref={host} onKeyDownCapture={(e) => void (e.key.startsWith("Arrow") && (moved.current = true))}>
+    <div className="flow" ref={host} onKeyDownCapture={(e) => void (e.key.startsWith("Arrow") && (moved.current ||= "key"))}>
       <ReactFlow<Item, Wire>
         nodes={nodes}
         edges={edges}

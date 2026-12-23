@@ -98,10 +98,12 @@ speichern nichts. `media` ist die Liste der Medien des Reiters.
 - `energy_move` (losgelassen): setzt Plätze und schreibt alle übrigen fest, damit sich nichts neu ordnet. Eine Gruppe
   nimmt ihre Mitglieder mit. Ein Knoten in einem Rahmen gehört danach zu dieser Gruppe: Ist sie versorgt, entfallen
   seine Leitungen von außen im selben Medium; war er unversorgt, übernimmt er ihr Medium. Läge er auf einem Mitglied,
-  kommt er unter das unterste. Wer hinausgezogen wird, hängt danach an der Versorgung der Gruppe.
+  kommt er unter das unterste. Wer hinausgezogen wird, hängt danach an der Versorgung der Gruppe,
+  außer er hat eine eigene Leitung.
 - `energy_connect`: neue Kante, `ApiError` `cycle`, `group_output` (von einer Gruppe geht nichts aus) oder
   `unknown_node`. Das Ziel und was daran hängt übernehmen das Medium der Quelle, außer wer umwandelt (Kessel) oder noch
-  von einem anderen Medium versorgt wird. An einer Gruppe entfallen Leitungen derselben Quelle zu ihren Mitgliedern.
+  von einem anderen Medium versorgt wird. An einer Gruppe entfallen Leitungen derselben Quelle zu ihren Mitgliedern,
+  außer ein Mitglied hat noch eine zweite (dann bleibt seine Aufteilung unbekannt).
 - `energy_group`: neue Gruppe um die Knoten; haben alle dieselbe Versorgung, hängt danach nur noch die Gruppe daran.
   Läge ein fremder Knoten im Rahmen, rücken die Mitglieder an einer freien Stelle zusammen.
 

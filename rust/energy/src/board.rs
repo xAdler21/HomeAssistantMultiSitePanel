@@ -79,6 +79,13 @@ pub fn move_nodes(cfg: EnergyConfig, media: &[Medium], to: &Points) -> EnergyCon
         let Some(p) = boxes.get(id) else { continue };
         let (x, y) = (p.x + NODE_W / 2.0, p.y + NODE_H / 2.0);
         let holds = |g: &str| boxes.get(g).is_some_and(|b| b.contains(x, y));
+        // mit ihm in denselben Rahmen gezogen: gehört gleich auch dazu
+        let along = |p: &String, g: &str| {
+            let (Some(p), Some(g), true) = (boxes.get(p), boxes.get(g), single.contains(p)) else {
+                return false;
+            };
+            g.contains(p.x + NODE_W / 2.0, p.y + NODE_H / 2.0)
+        };
         if cfg.home(id).is_some_and(holds) {
             continue;
         }
@@ -92,7 +99,7 @@ pub fn move_nodes(cfg: EnergyConfig, media: &[Medium], to: &Points) -> EnergyCon
             if !parents(&cfg, &group).is_empty() {
                 let outside: Vec<String> = parents(&cfg, id)
                     .into_iter()
-                    .filter(|p| cfg.home(p) != Some(group.as_str()))
+                    .filter(|p| cfg.home(p) != Some(group.as_str()) && !along(p, &group))
                     .filter(|p| cfg.node(p).map(|n| n.medium) == medium)
                     .collect();
                 cfg.edges
@@ -129,12 +136,14 @@ pub fn connect(mut cfg: EnergyConfig, from: &str, to: &str) -> Result<EnergyConf
     if b.kind == Kind::Group {
         let inside = |id: &str| cfg.home(id) == Some(to);
         let double: Vec<String> = (cfg.nodes.iter())
-            .filter(|n| inside(&n.id))
+            .filter(|n| inside(&n.id) && wires(&cfg, &n.id).iter().all(|p| p == from))
             .map(|n| n.id.clone())
             .collect();
         cfg.edges
             .retain(|e| e.from != from || !double.contains(&e.to));
-    } else if (cfg.home(to)).is_some_and(|g| parents(&cfg, g).contains(&from.to_string())) {
+    } else if wires(&cfg, to).is_empty()
+        && (cfg.home(to)).is_some_and(|g| parents(&cfg, g).contains(&from.to_string()))
+    {
         return Ok(cfg); // versorgt ihn schon über die Gruppe
     }
     if !converts {
@@ -240,23 +249,25 @@ fn join(cfg: &mut EnergyConfig, id: &str, group: &str) {
         return;
     }
     let shared = parents(cfg, group);
-    cfg.edges
-        .retain(|e| e.to != id || !shared.contains(&e.from));
+    // mit einer weiteren Leitung bleibt die Aufteilung unbekannt, dann bleiben alle
+    if wires(cfg, id).iter().all(|p| shared.contains(p)) {
+        cfg.edges
+            .retain(|e| e.to != id || !shared.contains(&e.from));
+    }
     if let Some(medium) = cfg.node(group).map(|n| n.medium) {
         adopt(cfg, id, medium);
     }
     cfg.edges.push(edge(group, id));
 }
 
-/// Herausnehmen: Die Versorgung der Gruppe gilt für den Knoten weiter.
+/// Herausnehmen: Die Versorgung der Gruppe gilt für den Knoten weiter, wenn er keine eigene Leitung hat.
 fn leave(cfg: &mut EnergyConfig, id: &str) {
     let Some(group) = cfg.home(id).map(String::from) else {
         return;
     };
     cfg.edges.retain(|e| e.to != id || e.from != group);
-    let own = parents(cfg, id);
-    for p in parents(cfg, &group) {
-        if !own.contains(&p) {
+    if wires(cfg, id).is_empty() {
+        for p in parents(cfg, &group) {
             cfg.edges.push(edge(&p, id));
         }
     }
@@ -298,6 +309,13 @@ fn parents(cfg: &EnergyConfig, id: &str) -> Vec<String> {
     edges.map(|e| e.from.clone()).collect()
 }
 
+/// Eigene Leitungen eines Knotens, ohne Zugehörigkeit zu Gruppen
+fn wires(cfg: &EnergyConfig, id: &str) -> Vec<String> {
+    let mut list = parents(cfg, id);
+    list.retain(|p| cfg.node(p).is_none_or(|n| n.kind != Kind::Group));
+    list
+}
+
 fn children(cfg: &EnergyConfig, id: &str) -> Vec<String> {
     let edges = cfg.edges.iter().filter(|e| e.from == id);
     edges.map(|e| e.to.clone()).collect()
@@ -335,7 +353,7 @@ mod tests {
         .unwrap()
     }
 
-    fn wires(cfg: &EnergyConfig) -> Vec<String> {
+    fn list(cfg: &EnergyConfig) -> Vec<String> {
         let mut list: Vec<String> = (cfg.edges.iter())
             .map(|e| format!("{}>{}", e.from, e.to))
             .collect();
@@ -350,7 +368,7 @@ mod tests {
     #[test]
     fn group_takes_over_the_common_supply() {
         let c = grouped();
-        assert_eq!(wires(&c), ["g>halle", "g>haus", "haus>kessel", "z>g"]);
+        assert_eq!(list(&c), ["g>halle", "g>haus", "haus>kessel", "z>g"]);
         let g = c.node("g").unwrap();
         assert_eq!((g.medium, g.site.as_deref()), (Medium::Gas, Some("s")));
         assert_eq!(c.home("haus"), Some("g"));
@@ -378,7 +396,7 @@ mod tests {
         assert_eq!(during["g"], board(&c, &HEAT)["g"]);
         let c = move_nodes(c, &HEAT, &away);
         assert_eq!(c.home("halle"), None);
-        assert!(wires(&c).contains(&"z>halle".to_string()));
+        assert!(list(&c).contains(&"z>halle".to_string()));
         // der Kessel hängt am Haus in der Gruppe und darf trotzdem hinein, der Zähler davor nicht
         let frame = &board(&c, &HEAT)["g"];
         let inside = (frame.x + 20.0, frame.y + 50.0);
@@ -398,7 +416,7 @@ mod tests {
         let c = move_nodes(c, &HEAT, &far("halle"));
         let c = move_nodes(c, &HEAT, &far("haus"));
         assert_eq!((c.home("halle"), c.home("haus")), (None, None));
-        assert_eq!(wires(&c), ["haus>kessel", "z>g", "z>halle", "z>haus"]);
+        assert_eq!(list(&c), ["haus>kessel", "z>g", "z>halle", "z>haus"]);
     }
 
     #[test]
@@ -411,8 +429,45 @@ mod tests {
         let frame = board(&c, &HEAT)["g"].clone();
         let to = BTreeMap::from([("garage".to_string(), (frame.x + 20.0, frame.y + 50.0))]);
         let c = move_nodes(c, &HEAT, &to);
-        assert!(!wires(&c).contains(&"z2>garage".to_string()));
+        assert!(!list(&c).contains(&"z2>garage".to_string()));
         assert_eq!(c.home("garage"), Some("g"));
+    }
+
+    /// Haus und die daran hängende Garage zusammen hinein, die Garage allein wieder heraus
+    #[test]
+    fn an_own_wire_survives_in_and_out() {
+        let mut c = connect(grouped(), "z", "garage").unwrap();
+        c.nodes.push(
+            serde_json::from_value(json!({"id": "neben", "medium": "gas", "kind": "building"}))
+                .unwrap(),
+        );
+        c.edges.retain(|e| e.to != "garage");
+        c.edges
+            .extend([edge("z", "neben"), edge("neben", "garage")]);
+        let frame = board(&c, &HEAT)["g"].clone();
+        let to = BTreeMap::from([
+            ("garage".to_string(), (frame.x + 20.0, frame.y + 50.0)),
+            ("neben".to_string(), (frame.x + 20.0, frame.y + 120.0)),
+        ]);
+        let c = move_nodes(c, &HEAT, &to);
+        assert_eq!((c.home("garage"), c.home("neben")), (Some("g"), Some("g")));
+        assert!(list(&c).contains(&"neben>garage".to_string()));
+        let away = BTreeMap::from([("garage".to_string(), (2000.0, 2000.0))]);
+        let c = move_nodes(c, &HEAT, &away);
+        assert_eq!(parents(&c, "garage"), ["neben"]);
+    }
+
+    /// Zwei Zähler am Haus: Gruppieren macht aus der unbekannten Aufteilung keine falsche
+    #[test]
+    fn grouping_keeps_a_second_supply() {
+        let mut c = cfg();
+        c.nodes.push(
+            serde_json::from_value(json!({"id": "z2", "medium": "gas", "kind": "meter"})).unwrap(),
+        );
+        let c = connect(c, "z2", "haus").unwrap();
+        let c = group(c, &HEAT, &["halle".into(), "haus".into()], "g", "").unwrap();
+        assert_eq!(parents(&c, "halle"), ["g"]);
+        assert_eq!(parents(&c, "haus"), ["z", "z2", "g"]);
     }
 
     /// Verschieden versorgte Knoten gruppieren, dann eine Leitung zum Rahmen
@@ -420,13 +475,13 @@ mod tests {
     fn one_wire_to_the_frame_is_enough() {
         let ids = ["halle".to_string(), "garage".to_string()];
         let c = group(cfg(), &HEAT, &ids, "g", "Hof").unwrap();
-        assert!(wires(&c).contains(&"z>halle".to_string()));
+        assert!(list(&c).contains(&"z>halle".to_string()));
         let c = connect(c, "z", "g").unwrap();
         assert_eq!(
-            wires(&c),
+            list(&c),
             ["g>garage", "g>halle", "haus>kessel", "z>g", "z>haus"]
         );
-        assert_eq!(wires(&connect(c.clone(), "z", "halle").unwrap()), wires(&c));
+        assert_eq!(list(&connect(c.clone(), "z", "halle").unwrap()), list(&c));
         // fremder Knoten läge im Rahmen: Die Mitglieder rücken zusammen
         let boxes = board(&c, &HEAT);
         for (id, p) in boxes
@@ -479,8 +534,8 @@ mod tests {
         // Kessel wandelt um: Medium bleibt
         let c = connect(c, "kessel", "garage").unwrap();
         assert_eq!(c.node("garage").unwrap().medium, Medium::Gas);
-        let same = wires(&c);
-        assert_eq!(wires(&connect(c.clone(), "z", "haus").unwrap()), same);
+        let same = list(&c);
+        assert_eq!(list(&connect(c.clone(), "z", "haus").unwrap()), same);
         assert_eq!(connect(c.clone(), "kessel", "z").unwrap_err().code, "cycle");
         assert_eq!(connect(c, "z", "z").unwrap_err().code, "cycle");
         assert_eq!(

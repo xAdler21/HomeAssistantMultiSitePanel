@@ -57,6 +57,9 @@ test("Gruppe löschen: ihre Versorgung geht auf die Mitglieder über", () => {
   c.edges = [{ from: "netz", to: "g" }, { from: "g", to: "zaehler" }, { from: "g", to: "kessel" }];
   const next = removeNode(c, 3);
   assert.deepEqual(next.edges, [{ from: "netz", to: "zaehler" }, { from: "netz", to: "kessel" }]);
+  // mit eigener Leitung bleibt es bei der
+  c.edges.push({ from: "zaehler", to: "kessel" });
+  assert.deepEqual(removeNode(c, 3).edges, [{ from: "zaehler", to: "kessel" }, { from: "netz", to: "zaehler" }]);
 });
 
 test("Eltern setzen", () => {

@@ -93,7 +93,7 @@ impl<'a> Sub<'a> {
     }
 
     /// Eltern, über die `v` zählt: Eine eigene Leitung geht vor der Zugehörigkeit zu einer Gruppe.
-    fn supply(&self, v: usize) -> Vec<usize> {
+    pub(crate) fn supply(&self, v: usize) -> Vec<usize> {
         let own = |&p: &usize| self.nodes[p].kind != Kind::Group;
         let wired: Vec<usize> = self.parents[v].iter().copied().filter(own).collect();
         if wired.is_empty() {
