@@ -3,6 +3,7 @@ import { html, nothing } from "lit";
 import type { Issue } from "../../shared/types.ts";
 import { apiError, exportConfig, importConfig } from "../../shared/ws.ts";
 import { messages, select } from "./form.ts";
+import { syncAfterSave } from "./dashboards.ts";
 import type { SetupPanel } from "./index.ts";
 import { tx, type SetupKey } from "./texts.ts";
 
@@ -39,7 +40,9 @@ export function renderTransfer(p: SetupPanel) {
   const doImport = () => {
     p.confirm = null;
     return run(async () => {
+      const old = p.saved!;
       const { issues } = await importConfig(h, s.text, s.source);
+      void syncAfterSave(p, old, p.saved!); // der neue Stand kommt über das Abo, vor der Antwort
       p.toast(tx(h, "setup.transfer.done"));
       return { result: issues };
     }, "setup.transfer.failed");

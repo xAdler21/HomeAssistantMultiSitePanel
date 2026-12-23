@@ -5,7 +5,7 @@ import type { Issue } from "../../shared/types.ts";
 import { apiError } from "../../shared/ws.ts";
 import type { SetupPanel } from "./index.ts";
 import { entityName, type Label } from "./logic.ts";
-import { tx } from "./texts.ts";
+import { tx, type SetupKey } from "./texts.ts";
 
 export type Option = readonly [value: string, label: string];
 
@@ -57,9 +57,9 @@ export const iconButton = (icon: string, label: string, onClick: () => void, dis
   html`<button class="icon-btn" title=${label} aria-label=${label} ?disabled=${disabled} @click=${onClick}><ha-icon .icon=${icon}></ha-icon></button>`;
 
 /** Liste zum Anhaken; `ordered`: angehakte zuerst in ihrer Reihenfolge, mit Hoch/Runter. Unbekannte IDs bleiben sichtbar. */
-export function pickList(p: SetupPanel, items: readonly PickItem[], selected: readonly string[], onChange: (next: string[]) => void, ordered = true) {
+export function pickList(p: SetupPanel, items: readonly PickItem[], selected: readonly string[], onChange: (next: string[]) => void, ordered = true, gone: SetupKey = "setup.missing") {
   const known = new Map(items.map((item) => [item.id, item]));
-  const missing = selected.filter((id) => !known.has(id)).map((id): PickItem => ({ id, label: tx(p.hass, "setup.missing", { id }) }));
+  const missing = selected.filter((id) => !known.has(id)).map((id): PickItem => ({ id, label: tx(p.hass, gone, { id }) }));
   const rows = ordered
     ? [...selected.map((id) => known.get(id) ?? missing.find((m) => m.id === id)!), ...items.filter((item) => !selected.includes(item.id))]
     : [...items, ...missing];

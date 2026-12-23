@@ -12,7 +12,7 @@ interface View {
   icon?: string;
   type?: string;
   subview?: boolean;
-  visible?: { user: string }[];
+  visible?: boolean | { user: string }[];
   badges?: CardConfig[];
   cards?: CardConfig[];
   sections?: { type?: string; title?: string; column_span?: number; cards?: CardConfig[] }[];
@@ -73,7 +73,10 @@ class DevDashboard extends LitElement {
       return;
     }
     try {
-      this.views = (await strategy.generate({ type: "custom:multisite" }, hass)).views ?? [];
+      // /<url_path>/<view> wie in HA; dev/dashboard.html nimmt ?dashboard=<id>
+      const url_path = location.pathname.split("/")[1];
+      const config = await hass.callWS<{ strategy: object }>({ type: "lovelace/config", url_path }).catch(() => undefined);
+      this.views = (await strategy.generate(config?.strategy ?? { type: "custom:multisite", dashboard: this.#params.get("dashboard") ?? undefined }, hass)).views ?? [];
       this.error = this.views.length ? "" : tx(hass, "dev.no_views");
     } catch (err) {
       console.error(err);
@@ -97,8 +100,8 @@ class DevDashboard extends LitElement {
   render() {
     if (!this.hass) return nothing;
     const userId = this.hass.user.id;
-    const views = this.views.filter((v) => !v.visible || v.visible.some((x) => x.user === userId));
-    const view = views.find((v) => v.path === this.current) ?? views[0];
+    const views = this.views.filter((v) => v.visible !== false && (!Array.isArray(v.visible) || v.visible.some((x) => x.user === userId)));
+    const view = this.views.find((v) => v.path === this.current) ?? views[0]; // ohne Reiter trotzdem erreichbar, wie in HA
     return html`
       <nav>
         ${views.map((v) => html`<button class=${v === view ? "active" : ""} @click=${() => this.#select(v.path ?? "")} title=${v.path ?? ""}>

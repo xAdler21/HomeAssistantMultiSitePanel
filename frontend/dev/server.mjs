@@ -47,6 +47,9 @@ const rebuild = () =>
       return build;
     }));
 
+// Dashboards wie in HA: /<url_path>/<view>
+const DASHBOARD = /^\/(zuhause|multisite-[a-z0-9-]+)(\/|$)/;
+
 // Bilder der Lagepläne wie plans.py: Upload nur im Speicher; Demo-Bild ist ein SVG unter dem Namen aus demo-data.ts
 const IMAGE_URL = "/api/multisite_panel/image";
 const IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -92,9 +95,8 @@ createServer(async (req, res) => {
   try {
     if (path === "/" || path === "/dev" || path === "/dev/") {
       res.writeHead(302, { Location: `/dev/index.html${url.search}` }).end();
-    } else if ((path.startsWith("/dev/") && path.endsWith(".html")) || path.startsWith("/zuhause/")) {
-      // /zuhause/<view>: Dashboard der Handy-Vorschau, wie die Adresse in HA
-      const file = normalize(join(DEV, path.startsWith("/zuhause/") ? "dashboard.html" : path.slice("/dev/".length)));
+    } else if ((path.startsWith("/dev/") && path.endsWith(".html")) || DASHBOARD.test(path)) {
+      const file = normalize(join(DEV, DASHBOARD.test(path) ? "dashboard.html" : path.slice("/dev/".length)));
       if (!file.startsWith(DEV)) return send(res, 404, "", "Nicht gefunden");
       const html = await readFile(file); // vor dem Build: fehlende Seite → 404
       const build = await rebuild();

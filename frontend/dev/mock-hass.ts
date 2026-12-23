@@ -18,6 +18,8 @@ interface Store {
   plans: unknown[];
   circuits: Circuit[];
   registry: demo.Registry;
+  /** Dashboards in HA mit ihrer Konfiguration */
+  dashboards: { id: string; url_path: string; title: string; icon: string; mode: string; config?: unknown }[];
 }
 
 export type MockHass = HomeAssistant & {
@@ -44,6 +46,7 @@ const ADMIN = new Set([
     "automaton/set_enabled", "automaton/delete", "automaton/subscribe", "export", "import"].map((c) => PREFIX + c),
   "config/entity_registry/update", "config/device_registry/update", "config/area_registry/create", "config/area_registry/update",
   "config/floor_registry/create", "config/label_registry/create", "config/auth/list",
+  "lovelace/dashboards/create", "lovelace/dashboards/update", "lovelace/dashboards/delete", "lovelace/config/save",
 ]);
 const EMS_DOMAINS = ["sensor", "binary_sensor", "switch", "number", "select", "climate", "water_heater"];
 const SWITCHABLE = ["light", "switch", "cover", "fan", "input_boolean"];
@@ -78,7 +81,8 @@ function freshStore(): Store {
     entity_category: e.entity_category ?? null, platform: "demo",
   }));
   const { floors, areas, labels, devices, sites, energy, plans, circuits } = demo;
-  return structuredClone({ sites, energy, plans, circuits: circuits as Circuit[], registry: { floors, areas, labels, devices, entities } });
+  const dashboards = [{ id: "zuhause", url_path: "zuhause", title: "Zuhause", icon: "mdi:home", mode: "storage", config: { strategy: { type: "custom:multisite" } } }];
+  return structuredClone({ sites, energy, plans, circuits: circuits as Circuit[], registry: { floors, areas, labels, devices, entities }, dashboards });
 }
 
 /** hass-Objekt wie in HA; bei jeder Änderung entsteht ein neues Objekt, das onChange bekommt. */
@@ -94,12 +98,13 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
   const admin = params.get("user") !== "gast";
   const loadStore = (): Store => {
     try {
-      return JSON.parse(localStorage.getItem(KEY) ?? "null") ?? freshStore();
+      return { ...freshStore(), ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; // ältere Speicher ergänzen
     } catch {
       return freshStore(); // kaputter Speicher: Demodaten
     }
   };
   let store = loadStore();
+  store.sites = JSON.parse(core.sites_normalize(JSON.stringify(store.sites))) as SitesConfig; // wie das Backend beim Laden
   const persist = () => localStorage.setItem(KEY, JSON.stringify(store));
 
   // --- Rust-Kern: JSON hin, JSON zurück; fehlt eine Funktion im WASM, kommt ein Fehler wie vom Backend
@@ -362,7 +367,8 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       content = { ...result, automaton: [] };
     }
     const energy = call<EnergyConfig>("energy_normalize", content.energy ?? {});
-    saveSites(content.sites ?? {});
+    const sites = (content.sites ?? {}) as Partial<SitesConfig>;
+    saveSites(msg.source === "v04" || !sites.dashboards ? { ...sites, dashboards: store.sites.dashboards } : sites);
     store.energy = energy;
     if (Array.isArray(content.plans)) store.plans = call<PlansConfig>("plans_normalize", { plans: content.plans }).plans;
     for (const circuit of (content.automaton as unknown[]) ?? []) {
@@ -437,10 +443,36 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       text: JSON.stringify({ version: core.version(), sites: store.sites, energy: store.energy, automaton: store.circuits, plans: store.plans }, null, 2),
     }),
     [`${PREFIX}import`]: importConfig,
-    "lovelace/dashboards/list": () => [{ id: "zuhause", url_path: "zuhause", title: "Zuhause", mode: "storage" }],
+    "lovelace/dashboards/list": () => store.dashboards.map((d) => ({ ...d, config: undefined })),
+    "lovelace/dashboards/create": (msg) => {
+      const url_path = field<string>(msg, "url_path");
+      if (!url_path.includes("-")) throw wsError("invalid_format", "Url path needs to contain a hyphen (-)");
+      if (store.dashboards.some((d) => d.url_path === url_path)) throw wsError("home_assistant_error", "url_already_exists");
+      const made = { id: url_path.replaceAll("-", "_"), url_path, title: field<string>(msg, "title"), icon: msg.icon as string, mode: "storage" };
+      store.dashboards.push(made);
+      persist();
+      return made;
+    },
+    "lovelace/dashboards/update": (msg) => {
+      const d = entry(store.dashboards, (x) => x.id === field(msg, "dashboard_id"), "Dashboard");
+      assign(d, msg, ["title", "icon"]);
+      persist();
+      return d;
+    },
+    "lovelace/dashboards/delete": (msg) => {
+      store.dashboards = store.dashboards.filter((x) => x.id !== field(msg, "dashboard_id"));
+      persist();
+      return null;
+    },
     "lovelace/config": (msg) => {
-      if (msg.url_path !== "zuhause") throw wsError("config_not_found", "No config found.");
-      return { strategy: { type: "custom:multisite" } };
+      const config = store.dashboards.find((d) => d.url_path === msg.url_path)?.config;
+      if (!config) throw wsError("config_not_found", "No config found.");
+      return config;
+    },
+    "lovelace/config/save": (msg) => {
+      entry(store.dashboards, (x) => x.url_path === field(msg, "url_path"), "Dashboard").config = field(msg, "config");
+      persist();
+      return null;
     },
     "config/entity_registry/list": () => store.registry.entities.map(entityEntry),
     "config/entity_registry/update": (msg) => {

@@ -7,13 +7,24 @@ Nach der Einrichtung der Integration stehen in der Seitenleiste zwei neue Eintr�
 **Multi-Site** (Einrichtung) und **Automaton** (Schaltpläne). Alles, was du dort änderst, bleibt ein Entwurf, bis
 du auf **Speichern** tippst. Ausnahme: **Räume zuordnen** schreibt sofort in Home Assistant.
 
-## 1. Etagen und Räume
+## 1. Etagen, Räume und Gebäude
 
-Das Dashboard baut sich aus den Etagen und Räumen (Bereichen) von Home Assistant auf. Bei mehreren Standorten
-steht eine Etage meist für ein Gebäude oder ein Stockwerk, zum Beispiel „Lindenstraße 4 – Erdgeschoss“.
+Home Assistant kennt nur Etagen und Räume (dort „Bereiche“). Multi-Site setzt die Standorte darüber:
 
-Fehlende Etagen und Räume legst du direkt beim Standort an (Schritt 2) oder in Home Assistant unter
-**Einstellungen → Bereiche**.
+| Ebene | wo angelegt | Beispiel |
+|---|---|---|
+| Standort | Multi-Site | Lindenstraße 4 |
+| Gebäude | als **Etage** in Home Assistant | Werkstatt |
+| Raum | als **Bereich** in Home Assistant, liegt auf einer Etage | Lager |
+| Gerät | bekommt einen Raum | Deckenlampe |
+
+- Ein eigenes Feld für Gebäude hat Home Assistant nicht. Leg deshalb jedes Gebäude als Etage an.
+- Soll ein Gebäude mehrere Stockwerke haben, bekommt jedes seine eigene Etage mit dem Gebäude im Namen: „Wohnhaus EG“,
+  „Wohnhaus OG“.
+- Was draußen liegt (Hof, Garten), bleibt ohne Etage und kommt beim Standort unter „Zusätzliche Bereiche“.
+
+Etagen legst du direkt beim Standort an (Schritt 2). Räume legst du in Home Assistant unter **Einstellungen → Bereiche**
+an und gibst ihnen dort ihre Etage. Dieselbe Anleitung steht oben auf der Seite **Standorte**.
 
 ## 2. Standorte
 
@@ -31,8 +42,8 @@ Mit **Entwurf** bleibt ein Standort aus dem Dashboard heraus, bis er fertig ist.
 
 Beim **Symbol** tippst du ein Stichwort auf Englisch ein (z. B. `house`, `garage`) und wählst aus der Liste.
 
-Am PC zeigt rechts ein Handy das echte Dashboard mit deinen Änderungen, noch bevor du speicherst. Ist das Fenster dafür zu schmal, öffnest du es oben mit „Handy-Vorschau“.
-Dafür muss das Dashboard aus Schritt 4 schon angelegt sein. In der Companion-App am Mac und iPad gibt es die
+Am PC zeigt rechts ein Handy das echte Dashboard mit deinen Änderungen, noch bevor du speicherst. Ist dafür wenig Platz,
+öffnest du es oben mit „Handy-Vorschau“. Dafür muss das Dashboard aus Schritt 4 schon angelegt sein. In der Companion-App am Mac und iPad gibt es die
 Vorschau nicht, nur im Browser. Schalter im Handy schalten wirklich.
 
 ## 3. Lichter und andere Geräte hinzufügen
@@ -52,25 +63,32 @@ Mit Labels steuerst du auch, was oben steht: Das Label unter **Favoriten** bring
 **Wichtige Label** eines Standorts in dessen Abschnitt „Wichtig“. Die Labels selbst vergibst du an der Entität in
 Home Assistant.
 
-## 4. Dashboard anlegen
+## 4. Dashboards
 
-**Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von Grund auf**. Das Dashboard öffnen,
-**Bearbeiten → Raw-Konfigurationseditor** und den Inhalt ersetzen durch:
+**Multi-Site → Dashboards** legt beliebig viele Dashboards an: Namen eingeben, **Anlegen**, **Speichern**. Jedes steht
+danach in der Seitenleiste von Home Assistant. Das erste, „Zuhause“, gibt es schon; fehlt es noch in der Seitenleiste,
+tippst du dort auf **In Home Assistant anlegen**.
 
-```yaml
-strategy:
-  type: custom:multisite
-```
+Jedes Dashboard hat eine **Handy-** und eine **PC-Version**. Für beide stellst du getrennt ein:
 
-Es passt sich danach von selbst an, wenn du Standorte, Räume oder Geräte änderst. In der Companion-App wählst du es
-unter **Einstellungen → Companion App → Standard-Dashboard** als Startseite.
+- **Seiten**: was in der Leiste unten steht und in welcher Reihenfolge. Die erste Seite öffnet sich beim Start. Zur
+  Auswahl stehen Startseite, Orte, Licht, Zugang, Strom, Wärme und jeder Standort.
+- **Leiste unten**, auf Wunsch mit Namen unter den Symbolen. Sie braucht die Karte **navbar-card** aus dem
+  Marketplace. Am Handy verschwindet dafür die Kopfleiste von Home Assistant; die Seitenleiste öffnest du über die drei
+  Punkte.
+- **Standorte**: nur bestimmte zeigen, zum Beispiel ein eigenes Dashboard für ein Grundstück.
+- **Startseite**: welche Abschnitte dort stehen.
 
-Tippst du auf **Kontrolle übernehmen**, wird das Dashboard fest gespeichert und ändert sich nicht mehr von selbst.
+Bleibt in der Seitenleiste ein Eintrag ohne Dashboard stehen, zum Beispiel weil beim Speichern die Verbindung abriss,
+bietet die Seite **Eintrag entfernen** an.
 
-Ist die Karte **navbar-card** aus dem Marketplace installiert, bekommt das Dashboard unten eine Leiste. Am Handy
-verschwindet dafür die Kopfleiste von Home Assistant; die Seitenleiste öffnest du über **Menü**. Magst du lieber die
-Tabs oben, ergänze unter `strategy:` die Zeile `navbar: false`. Den Stift zum Bearbeiten findest du am PC, oder wenn
-du das iPhone quer hältst.
+Das Gerät nimmt von selbst die passende Version. Wer ein Dashboard sehen darf und ob es in der Seitenleiste steht,
+regelst du in Home Assistant unter **Einstellungen → Dashboards**.
+
+Ein Dashboard aus einer älteren Version läuft weiter und zeigt das erste der Liste. In der Companion-App wählst du dein
+Dashboard unter **Einstellungen → Companion App → Standard-Dashboard** als Startseite.
+
+Tippst du im Dashboard auf **Kontrolle übernehmen**, wird es fest gespeichert und ändert sich nicht mehr von selbst.
 
 Optionen und Karten beschreibt [dashboard.md](dashboard.md).
 
@@ -121,5 +139,6 @@ Alle Blöcke und die genauen Regeln: [automaton.md](automaton.md).
 ## 9. Prüfen und sichern
 
 - **Multi-Site → Diagnose** zeigt fehlende Entitäten, leere Standorte und Fehler in Schaltplänen.
-- **Multi-Site → Import/Export** speichert Standorte, Energie, Lagepläne und Schaltpläne in einer Datei. Die Bilder der
+- **Multi-Site → Import/Export** speichert Standorte, Dashboards, Energie, Lagepläne und Schaltpläne in einer Datei. Beim
+  Import richtet sich auch die Seitenleiste nach den Dashboards der Datei. Die Bilder der
   Lagepläne sind nicht dabei, sie liegen in Home Assistant unter `/config/multisite_panel/` und damit im normalen Backup.

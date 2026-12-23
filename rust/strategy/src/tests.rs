@@ -630,10 +630,10 @@ fn navbar() {
         {"url": "orte", "label": "Orte", "icon": "mdi:map-marker-multiple"},
         {"url": "strom", "label": "Strom", "icon": "mdi:flash"},
         {"url": "waerme", "label": "Wärme", "icon": "mdi:fire"},
-        {"label": "Menü", "icon": "mdi:menu", "tap_action": {"action": "toggle-menu"},
+        {"label": "Menü", "icon": "mdi:dots-horizontal", "tap_action": {"action": "toggle-menu"},
          "hidden": "[[[ return navbar.isDesktop; ]]]"}
-    ], "styles": NAVBAR_STYLES, "mobile": {"safe_area": true, "show_labels": true},
-       "layout": {"auto_padding": {"mobile_px": 48}}});
+    ], "styles": NAVBAR_STYLES, "mobile": {"mode": "floating", "safe_area": true, "show_labels": false},
+       "desktop": {"show_labels": false}, "layout": {"auto_padding": {"mobile_px": 64}}});
     let header = json!({"type": "custom:multisite-header-card"});
     for v in out["views"].as_array().unwrap() {
         let last = v["sections"].as_array().unwrap().last().unwrap();
@@ -658,6 +658,184 @@ fn navbar() {
     assert_eq!(routes.as_array().unwrap().len(), 3);
     // ohne navbar keine Karte
     assert!(!generate(&self::input()).to_string().contains("navbar-card"));
+}
+
+/// Zwei Dashboards, das zweite am Handy anders als am PC
+#[test]
+fn dashboards_per_device() {
+    let mut inp = input();
+    inp["options"] = json!({"navbar": true});
+    inp["config"]["dashboards"] = json!([
+        {"id": "zuhause", "name": "Zuhause"},
+        {"id": "licht", "name": "Licht", "phone": {
+            "pages": ["alle-lichter", "linden", "alle-zugaenge", "weg", "strom"], "sites": ["linden"],
+            "start": ["favorites", "electricity", "plans"], "labels": true},
+         "desktop": {"pages": ["waerme", "start"], "bar": false}}
+    ]);
+    inp["plans"] = json!([
+        {"id": "hof", "name": "Hof", "site": "firma", "image": "plan-0123456789abcdef.jpg"},
+        {"id": "garten", "name": "Garten", "site": "linden", "image": "plan-0123456789abcdef.jpg"}
+    ]);
+    inp["registry"]["entities"].as_array_mut().unwrap().extend([
+        json!({"entity_id": "binary_sensor.fenster", "area_id": "kueche", "device_class": "window"}),
+        json!({"entity_id": "binary_sensor.tuer", "area_id": "kueche", "device_class": "door"}),
+        json!({"entity_id": "lock.haustuer", "area_id": "kueche"}),
+    ]);
+    // ohne Angabe das erste Dashboard, also alles
+    assert_eq!(paths(&generate(&inp))[..3], ["start", "orte", "firma"]);
+
+    inp["dashboard"] = json!("licht");
+    inp["device"] = json!("phone");
+    let out = generate(&inp);
+    let tabs = |out: &Value| -> Vec<String> {
+        (out["views"].as_array().unwrap().iter())
+            .filter(|v| v["visible"] != json!(false) && v["subview"].is_null())
+            .map(|v| v["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        tabs(&out),
+        ["alle-lichter", "linden", "alle-zugaenge", "strom"]
+    );
+    // Rest erreichbar, aber ohne Reiter; auch die Unteransichten der anderen Standorte
+    for path in ["start", "orte", "waerme", "firma", "firma-halle"] {
+        assert_eq!(view(&out, path)["visible"], false, "{path}");
+    }
+    assert_eq!(
+        cards(view(&out, "alle-lichter"))[0],
+        [
+            "heading:Lindenstraße 4",
+            "heading:Wohnzimmer",
+            "tile:light.wohnzimmer_decke",
+            "tile:light.wohnzimmer_stehlampe",
+            "heading:Küche",
+            "tile:light.kueche_decke",
+            "tile:light.esstisch"
+        ]
+    );
+    assert_eq!(
+        cards(view(&out, "alle-zugaenge"))[0],
+        [
+            "heading:Lindenstraße 4",
+            "heading:Küche",
+            "tile:lock.haustuer",
+            "tile:binary_sensor.tuer"
+        ]
+    );
+    let bar = view(&out, "strom")["sections"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["cards"][0]
+        .clone();
+    let urls: Vec<&Value> = (bar["routes"].as_array().unwrap().iter())
+        .map(|r| &r["url"])
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            &json!("alle-lichter"),
+            &json!("linden"),
+            &json!("alle-zugaenge"),
+            &json!("strom"),
+            &Value::Null
+        ]
+    );
+    assert_eq!(bar["mobile"]["show_labels"], true);
+    // Startseite: Favoriten nur aus dem gewählten Standort (und ohne Bereich), Pläne ebenso, keine Begrüßung
+    let start = view(&out, "start");
+    assert!(start["header"].is_null());
+    assert_eq!(
+        cards(start)[..3],
+        [
+            vec![
+                "heading:Favoriten",
+                "tile:light.funklicht",
+                "tile:switch.kaffeemaschine"
+            ],
+            vec!["custom:multisite-energy-flow-card"],
+            vec!["heading:Lageplan", "custom:multisite-plan-card"]
+        ]
+    );
+    assert_eq!(start["sections"][2]["cards"][1]["plan"], "garten");
+
+    // PC: andere Reihenfolge, alle Standorte als Reiter, keine Leiste
+    inp["device"] = json!("desktop");
+    let out = generate(&inp);
+    assert_eq!(
+        tabs(&out),
+        ["waerme", "start", "firma", "linden", "gartenhaus"]
+    );
+    assert!(!out.to_string().contains("navbar-card"));
+
+    // gelöscht, aber in HA noch da: wie ohne Einstellungen; nichts Passendes gewählt: Startseite
+    inp["dashboard"] = json!("fehlt");
+    assert_eq!(tabs(&generate(&inp))[..2], ["start", "orte"]);
+    inp["dashboard"] = json!("licht");
+    inp["config"]["dashboards"][1]["desktop"]["pages"] = json!(["weg"]);
+    assert_eq!(tabs(&generate(&inp))[0], "start");
+}
+
+/// Eine Seite in der Leiste, die der Benutzer nicht sehen darf, fehlt dort
+#[test]
+fn navbar_respects_site_users() {
+    let mut inp = input();
+    inp["options"] = json!({"navbar": true});
+    inp["config"]["dashboards"] =
+        json!([{"id": "a", "name": "A", "desktop": {"pages": ["start", "firma"]}}]);
+    let routes = |inp: &Value| {
+        let out = generate(inp);
+        let bar = view(&out, "start")["sections"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["cards"][0]
+            .clone();
+        bar["routes"].as_array().unwrap().len()
+    };
+    assert_eq!(routes(&inp), 3);
+    inp["user"]["id"] = json!("gast");
+    assert_eq!(routes(&inp), 2);
+}
+
+/// Ein Dashboard nur mit einem Standort, den der Benutzer nicht sehen darf: Startseite statt leerer Seite,
+/// und dort keine Knöpfe oder Überschriften, unter denen nichts steht
+#[test]
+fn dashboard_for_a_site_the_user_may_not_see() {
+    let mut inp = input();
+    inp["options"] = json!({"navbar": true});
+    inp["config"]["dashboards"] = json!([{"id": "a", "name": "A", "desktop": {
+        "pages": ["firma", "alle-lichter", "alle-zugaenge"], "sites": ["firma"], "start": ["sites", "favorites", "plans"]}}]);
+    inp["plans"] = json!([{"id": "hof", "name": "Hof", "site": "firma", "image": "plan-0123456789abcdef.jpg"}]);
+    let tabs = |inp: &Value| -> Vec<String> {
+        (generate(inp)["views"].as_array().unwrap().iter())
+            .filter(|v| v["visible"].is_null())
+            .map(|v| v["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(tabs(&inp), ["alle-lichter", "alle-zugaenge"]);
+    assert_eq!(cards(view(&generate(&inp), "start")).len(), 4);
+    inp["user"]["id"] = json!("gast");
+    assert_eq!(tabs(&inp), ["start"]);
+    // Favoriten bleiben: einer hat keinen Bereich
+    let start = cards(view(&generate(&inp), "start"));
+    assert_eq!(start.len(), 2);
+    assert_eq!(start[0][0], "heading:Favoriten");
+}
+
+/// Ein Entwurf darf nicht auf einem Dashboard auftauchen, das ihn gar nicht ausgewählt hat
+#[test]
+fn drafts_stay_out_of_limited_dashboards() {
+    let mut inp = input();
+    inp["config"]["dashboards"] = json!([{"id": "a", "name": "A", "desktop": {"sites": ["linden"], "start": ["favorites", "alerts"]}}]);
+    let shows_gate = |inp: &Value| {
+        view(&generate(inp), "start")
+            .to_string()
+            .contains("lock.hoftor")
+    };
+    assert!(!shows_gate(&inp));
+    inp["config"]["sites"][0]["draft"] = json!(true);
+    assert!(!shows_gate(&inp));
 }
 
 #[test]

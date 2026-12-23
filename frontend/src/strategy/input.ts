@@ -1,10 +1,12 @@
 // Reine Logik der Strategie: StrategyInput aus hass + Konfiguration, Fehler-Dashboard (Tests in input.test.ts).
-import type { ApiError, ConfigPayload, HassEntityState, HomeAssistant } from "../shared/types.ts";
+import type { ApiError, ConfigPayload, Device, HassEntityState, HomeAssistant } from "../shared/types.ts";
 import { td } from "../cards/texts.ts";
 
-/** Konfiguration im Dashboard: `strategy: {type: custom:multisite, navbar?, energy?}` (docs/dashboard.md). */
+/** Konfiguration im Dashboard: `strategy: {type: custom:multisite, dashboard?, navbar?, energy?}` (docs/dashboard.md). */
 export interface StrategyConfig {
   type: string;
+  /** ID aus der Einrichtung (Seite „Dashboards“); ohne Angabe das erste */
+  dashboard?: string;
   /** false: nie; sonst, wenn navbar-card installiert ist */
   navbar?: boolean;
   /** false: keine Views strom/waerme */
@@ -20,10 +22,12 @@ export function registrySnapshot(hass: Hass) {
   return {
     entities: Object.values(hass.entities).map((e) => {
       const state: HassEntityState | undefined = hass.states[e.entity_id];
+      const device_class = state?.attributes.device_class;
       return {
         entity_id: e.entity_id, device_id: e.device_id ?? null, area_id: e.area_id ?? null, labels: e.labels ?? [],
         hidden: e.hidden ?? false, disabled: false, entity_category: e.entity_category ?? null,
         name: (state && hass.formatEntityName?.(state)) || e.name || null,
+        ...(typeof device_class === "string" && { device_class }),
       };
     }),
     devices: Object.values(hass.devices).map((d) => ({
@@ -35,7 +39,10 @@ export function registrySnapshot(hass: Hass) {
   };
 }
 
-export function strategyInput(payload: ConfigPayload, hass: Hass, options: { navbar: boolean; energy: boolean }) {
+/** Handy oder PC? Unter 768 px wie navbar-card; ein Handy im Querformat ist breiter, bleibt aber ein Handy. */
+export const deviceOf = (width: number, touch: boolean, screenSide: number): Device => (width < 768 || (touch && screenSide < 600) ? "phone" : "desktop");
+
+export function strategyInput(payload: ConfigPayload, hass: Hass, options: { navbar: boolean; energy: boolean }, dashboard?: string, device: Device = "desktop") {
   const { general } = payload.sites;
   // Fehlende Wetter-Entität: keine große Fehlerkarte auf der Startseite, die Diagnose meldet sie
   const weather = general?.weather && hass.states[general.weather] ? general.weather : null;
@@ -44,6 +51,8 @@ export function strategyInput(payload: ConfigPayload, hass: Hass, options: { nav
     registry: registrySnapshot(hass),
     user: { id: hass.user?.id ?? "", is_admin: hass.user?.is_admin ?? false },
     options,
+    dashboard: dashboard ?? null,
+    device,
     energy: payload.energy ?? null,
     language: hass.locale?.language ?? hass.language ?? null,
     plans: payload.plans ?? [],

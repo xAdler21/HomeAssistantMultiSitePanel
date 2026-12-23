@@ -1,27 +1,29 @@
 // Handy-Vorschau rechts: das echte Dashboard in einem Rahmen in iPhone-Größe, mit dem ungespeicherten Entwurf.
 import { LitElement, css, html, nothing, type PropertyValues } from "lit";
-import { DRAFT_EVENT, type PreviewDraft, type PreviewFrame } from "../../shared/preview.ts";
+import { haDashboards } from "../../shared/ha-dashboards.ts";
+import { DRAFT_EVENT, huiRoot, refreshDashboard, type PreviewDraft, type PreviewFrame } from "../../shared/preview.ts";
 import type { ConfigPayload, HomeAssistant } from "../../shared/types.ts";
+import { currentDashboard } from "./dashboards.ts";
 import { es } from "./energy/state.ts";
 import type { SetupPanel } from "./index.ts";
 import { ps } from "./plans/state.ts";
 import { tx } from "./texts.ts";
 
-const [WIDTH, HEIGHT, BEZEL] = [393, 852, 10]; // iPhone 16
+const [WIDTH, HEIGHT, BEZEL] = [393, 852, 4]; // iPhone 16 mit schmalem Rand
 /** In der Companion-App (Mac, großes iPad) bekommt ein Rahmen keine Anmeldung, dort also keine Vorschau (wie isExternal in HA). */
 const app = window as { externalApp?: unknown; externalAppV2?: unknown; webkit?: { messageHandlers?: { getExternalAuth?: unknown } } };
 export const phonePossible = !app.externalApp && !app.externalAppV2 && !app.webkit?.messageHandlers?.getExternalAuth;
 
-type HuiRoot = Element & { lovelace?: { config: { views: { path?: string }[] } }; route?: object };
 const memo = new WeakMap<SetupPanel, { deps: unknown[]; draft: PreviewDraft }>();
 
 /** Entwürfe aller Bereiche, wie der Kern sie speichern würde; ein fehlerhafter Teil behält den letzten gültigen Stand.
  *  Entwürfe und Standorte anderer Benutzer sieht auch der Admin, der sie gerade bearbeitet. */
 export function previewDraft(p: SetupPanel): PreviewDraft {
-  const deps = [p.draft, es(p).hist?.present, ps(p).hist?.present];
+  const dashboard = currentDashboard(p).id;
+  const deps = [p.draft, dashboard, es(p).hist?.present, ps(p).hist?.present];
   const old = memo.get(p);
   if (old && deps.every((d, k) => d === old.deps[k])) return old.draft;
-  const draft: PreviewDraft = { ...old?.draft };
+  const draft: PreviewDraft = { ...old?.draft, dashboard };
   const update = (run: () => void) => {
     try {
       run();
@@ -40,7 +42,7 @@ export function previewDraft(p: SetupPanel): PreviewDraft {
   return draft;
 }
 
-class Phone extends LitElement {
+export class Phone extends LitElement {
   static properties = {
     hass: { attribute: false },
     draft: { attribute: false },
@@ -93,15 +95,8 @@ class Phone extends LitElement {
   }
 
   async #find(): Promise<void> {
-    const list = await this.hass.callWS<{ url_path: string }[]>({ type: "lovelace/dashboards/list" }).catch(() => []);
-    for (const url_path of [...list.map((d) => d.url_path), null]) {
-      const config = await this.hass.callWS<{ strategy?: { type?: string } }>({ type: "lovelace/config", url_path, force: false }).catch(() => undefined);
-      if (config?.strategy?.type === "custom:multisite") {
-        this.dashboard = url_path ?? "lovelace";
-        return;
-      }
-    }
-    this.dashboard = null;
+    const [first] = await haDashboards(this.hass).catch(() => []);
+    this.dashboard = first ? (first.url_path ?? "lovelace") : null;
   }
 
   get #frame() {
@@ -132,9 +127,7 @@ class Phone extends LitElement {
   }
 
   get #root() {
-    let node: Element | null | undefined = this.#frame?.contentDocument?.querySelector("home-assistant");
-    for (const tag of ["home-assistant-main", "ha-panel-lovelace", "hui-root"]) node = node?.shadowRoot?.querySelector(tag);
-    return node as HuiRoot | null | undefined;
+    return huiRoot(this.#frame?.contentDocument);
   }
 
   #send() {
@@ -153,25 +146,7 @@ class Phone extends LitElement {
       if (tries) this.#timer = setTimeout(() => this.#refresh(tries - 1), 500); // HA startet dort noch
       return;
     }
-    // Views neu erzeugen: hui-root bittet ha-panel-lovelace damit selbst um einen neuen Stand („Aktualisieren“)
-    const old = root.lovelace;
-    root.dispatchEvent(new CustomEvent("config-refresh", { bubbles: true, composed: true }));
-    this.#settle(old, 40);
-  }
-
-  /** hui-root merkt sich die Nummer des Views. Nach dem Anlegen, Verschieben oder Löschen eines Standorts ist das ein
-   *  anderer; dann den View zur Adresse neu wählen lassen. */
-  #settle(old: HuiRoot["lovelace"], tries: number) {
-    this.#timer = setTimeout(() => {
-      const root = this.#root;
-      if (!root?.lovelace || root.lovelace === old) {
-        if (tries) this.#settle(old, tries - 1);
-        return;
-      }
-      const shown = root.shadowRoot?.querySelector<Element & { index: number }>("hui-view");
-      const path = this.#frame?.contentWindow?.location.pathname.split("/")[2];
-      if (path && shown && root.lovelace.config.views[shown.index]?.path !== decodeURI(path)) root.route = { ...root.route };
-    }, 250);
+    refreshDashboard(root);
   }
 
   #loaded = () => {
@@ -189,7 +164,9 @@ class Phone extends LitElement {
     }, 45_000);
   };
 
-  #retry = () => {
+  reload = () => {
+    clearTimeout(this.#timer);
+    clearTimeout(this.#watch); // sonst meldet die Uhr der alten Seite, HA starte nicht
     this.problem = undefined;
     this.dashboard = undefined;
     this.#ready = false;
@@ -200,7 +177,7 @@ class Phone extends LitElement {
   render() {
     const [w, h] = [WIDTH + 2 * BEZEL, HEIGHT + 2 * BEZEL];
     const note = (key: Parameters<typeof tx>[1], retry = true) =>
-      html`<div class="off"><p>${tx(this.hass, key)}</p>${retry ? html`<button @click=${this.#retry}>${tx(this.hass, "setup.phone.retry")}</button>` : nothing}</div>`;
+      html`<div class="off"><p>${tx(this.hass, key)}</p>${retry ? html`<button @click=${this.reload}>${tx(this.hass, "setup.phone.retry")}</button>` : nothing}</div>`;
     const screen = () => {
       if (this.dashboard === undefined) return note("setup.phone.search", false);
       if (this.dashboard === null) return note("setup.phone.no_dashboard");
@@ -216,8 +193,8 @@ class Phone extends LitElement {
   static styles = css`
     :host { display: block; }
     .box { margin: 0 auto; }
-    .phone { box-sizing: border-box; padding: 10px; border-radius: 54px; background: #0b0d0c; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28); transform-origin: 0 0; }
-    iframe, .off { display: block; box-sizing: border-box; width: 100%; height: 100%; border: 0; border-radius: 44px; background: var(--primary-background-color); }
+    .phone { box-sizing: border-box; padding: ${BEZEL}px; border-radius: ${48 + BEZEL}px; background: #1b1d1f; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22); transform-origin: 0 0; }
+    iframe, .off { display: block; box-sizing: border-box; width: 100%; height: 100%; border: 0; border-radius: 48px; background: var(--primary-background-color); }
     .off { display: grid; place-content: center; justify-items: center; gap: 16px; padding: 32px; text-align: center; color: var(--primary-text-color); font-size: 18px; line-height: 1.5; }
     .off button { min-height: 48px; padding: 0 24px; border: 0; border-radius: 24px; background: var(--primary-color); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
     .help { margin: 8px 0 0; color: var(--secondary-text-color); font-size: 12px; text-align: center; }

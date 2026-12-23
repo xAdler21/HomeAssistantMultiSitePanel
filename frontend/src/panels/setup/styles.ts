@@ -64,88 +64,95 @@ export const styles = css`
   .unsaved.error {
     color: var(--error-color, #db4437);
   }
+  /* Drei Spalten, die Vorschau rechts ist eingeklappt 0 breit: so gleiten alle Breiten ineinander über. */
   .layout {
+    --nav: 236px;
+    --phone: 344px;
+    --aside: 0px;
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: var(--nav) minmax(0, 1fr) var(--aside);
     align-items: start;
+    transition: grid-template-columns 0.35s cubic-bezier(0.2, 0, 0, 1);
     max-width: 1440px;
     margin: 0 auto;
     padding: 16px;
   }
   .layout.with-phone {
-    grid-template-columns: 220px minmax(0, 1fr) 360px;
+    --aside: calc(var(--phone) + 16px);
   }
-  /* wenig Platz: Navigation nur mit Symbolen */
-  .layout.with-phone.tight {
-    grid-template-columns: 52px minmax(0, 1fr) 320px;
+  .layout.mini {
+    --nav: 68px; /* nur Symbole */
+  }
+  .layout.tight {
+    --phone: 304px;
+  }
+  .layout.drawer {
+    --phone: 280px;
+  }
+  .layout.small {
+    --phone: 240px;
+  }
+  .layout.small.with-phone {
+    --nav: 0px;
+  }
+  .small.with-phone nav {
+    visibility: hidden;
   }
   .layout.roomy {
     max-width: none;
   }
-  .layout.roomy.tight {
-    grid-template-columns: 52px minmax(0, 1fr);
-  }
-  .tight .nav-item {
-    position: relative;
-    justify-content: center;
-    padding: 0;
-  }
-  .tight .nav-item .grow {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .tight .nav-item .badge,
-  .tight .nav-item ha-icon + .grow ~ ha-icon {
+  .mini .nav-item .badge,
+  .mini .nav-item ha-icon + .grow ~ ha-icon {
     position: absolute;
     top: 0;
     right: 0;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .layout {
+      transition: none;
+    }
+  }
+  .layout.narrow > select {
+    grid-column: 1 / -1;
+  }
   .layout.narrow {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: minmax(0, 1fr) var(--aside);
+    row-gap: 12px;
     padding: 12px 8px 16px; /* unten polstert HA (ha-panel-custom) */
   }
-  main,
-  aside {
+  main {
     display: grid;
     gap: 16px;
     min-width: 0;
   }
-  aside {
-    position: sticky;
-    top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px) + 16px);
-  }
-  aside.drawer {
-    position: fixed;
-    z-index: 4;
-    top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px));
-    right: 0;
-    bottom: 0;
-    width: 340px;
-    align-content: start;
-    box-sizing: border-box;
-    padding: 16px;
-    background: var(--primary-background-color);
-    border-inline-start: 1px solid var(--divider-color);
-    box-shadow: -4px 0 16px rgba(0, 0, 0, 0.18);
-  }
+  aside,
   nav {
     position: sticky;
     top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px) + 16px);
+    min-width: 0;
+  }
+  aside {
+    overflow: hidden;
+  }
+  aside multisite-phone {
+    width: var(--phone); /* bleibt gleich groß, während die Spalte aufgeht */
+    margin-inline-start: 16px;
+  }
+  nav {
     display: grid;
     gap: 2px;
+    margin-inline-end: 16px;
+    overflow: hidden;
   }
   .nav-item {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
     min-height: 44px;
-    padding: 0 12px;
+    padding: 0 14px;
+    white-space: nowrap;
     border: none;
     border-radius: var(--ha-border-radius-pill, 9999px);
     background: none;
@@ -155,7 +162,15 @@ export const styles = css`
     cursor: pointer;
   }
   .nav-item ha-icon {
+    flex: none;
     color: var(--secondary-text-color);
+  }
+  .nav-item .grow {
+    overflow: hidden;
+    transition: opacity 0.2s;
+  }
+  .mini .nav-item .grow {
+    opacity: 0;
   }
   .nav-item:hover {
     background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
@@ -175,6 +190,111 @@ export const styles = css`
     border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
     box-shadow: var(--ha-card-box-shadow, none);
     min-width: 0;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 6px;
+    border: 1px solid var(--divider-color);
+    border-radius: 16px;
+    background: var(--ha-card-background, var(--card-background-color, #fff));
+  }
+  .card .tabs {
+    margin: 8px 0 12px;
+  }
+  .tabs button {
+    --tab: var(--primary-color);
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 48px;
+    border: 0;
+    border-radius: 11px;
+    background: none;
+    color: var(--primary-text-color);
+    font-size: var(--ha-font-size-l, 16px);
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
+  .tabs button ha-icon {
+    color: var(--tab);
+  }
+  .tabs button:hover {
+    background: color-mix(in srgb, var(--tab) 14%, transparent);
+  }
+  .tabs button[aria-selected="true"],
+  .tabs button[aria-selected="true"] ha-icon {
+    color: #fff;
+  }
+  .tabs button[aria-selected="true"] {
+    background: color-mix(in srgb, var(--tab) 72%, #000); /* dunkler: weiße Schrift bleibt lesbar */
+  }
+  .guide summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .guide summary::-webkit-details-marker {
+    display: none;
+  }
+  .guide summary h2 {
+    margin: 0;
+  }
+  .guide summary ha-icon {
+    color: var(--primary-color);
+  }
+  .guide .turn {
+    transition: transform 0.2s;
+  }
+  .guide[open] .turn {
+    transform: rotate(180deg);
+  }
+  .guide > * {
+    max-width: 760px;
+  }
+  .guide summary {
+    max-width: none;
+  }
+  .guide .levels {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .guide .levels li {
+    display: flex;
+    gap: 12px;
+  }
+  .guide .levels li:nth-child(2) { margin-inline-start: 24px; }
+  .guide .levels li:nth-child(3) { margin-inline-start: 48px; }
+  .guide .levels li:nth-child(4) { margin-inline-start: 72px; }
+  .guide .levels ha-icon {
+    flex: none;
+    color: var(--secondary-text-color);
+  }
+  .guide .levels span {
+    display: block;
+    color: var(--secondary-text-color);
+  }
+  .guide pre {
+    margin: 0;
+    padding: 12px 16px;
+    overflow-x: auto;
+    border-radius: var(--ha-border-radius-md, 8px);
+    background: var(--secondary-background-color);
+    font-family: inherit;
+    line-height: 1.6;
+  }
+  .guide ol {
+    display: grid;
+    gap: 6px;
+    margin: 0 0 8px;
+    padding-inline-start: 20px;
   }
   .card-head {
     display: flex;
@@ -304,6 +424,9 @@ export const styles = css`
     font-weight: var(--ha-font-weight-medium, 500);
     white-space: nowrap;
     cursor: pointer;
+  }
+  a.btn {
+    text-decoration: none;
   }
   .btn:not(.primary):hover:not(:disabled) {
     background: rgba(var(--rgb-primary-color, 0, 154, 199), 0.1);

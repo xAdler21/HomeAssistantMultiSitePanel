@@ -3,9 +3,10 @@ import { html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
 import type { Site } from "../../shared/types.ts";
 import { createLabel, createRow, field, group, iconButton, issueBadge, labelOptions, messages, pickList, select, textInput, type PickItem } from "./form.ts";
+import { renderGuide } from "./guide.ts";
 import { iconInput } from "./icon-picker.ts";
 import type { SetupPanel } from "./index.ts";
-import { siteIndex, suggestId } from "./logic.ts";
+import { followSite, siteIndex, suggestId } from "./logic.ts";
 import { tx } from "./texts.ts";
 
 const current = (p: SetupPanel) => Math.min(p.site, p.draft.sites.length - 1);
@@ -27,6 +28,7 @@ export function renderSites(p: SetupPanel) {
     p.confirm = null;
   };
   return html`
+    ${renderGuide(p)}
     <section class="card">
       <h2>${tx(h, "setup.sites.list")}</h2>
       ${sites.length ? nothing : html`<p class="help">${tx(h, "setup.sites.empty")}</p>`}
@@ -54,8 +56,12 @@ function siteForm(p: SetupPanel, i: number) {
   const site = p.draft.sites[i];
   const path = `sites[${i}]`;
   const direct = site.mode === "direct";
-  const set = (patch: Partial<Site>, key?: string) =>
-    p.edit({ ...p.draft, sites: p.draft.sites.map((s, k) => (k === i ? { ...s, ...patch } : s)) }, key);
+  const set = (patch: Partial<Site>, key?: string) => {
+    // Beim Tippen kann die ID kurz die eines anderen Standorts sein; dessen Verweise nicht mitnehmen
+    const follow = patch.id !== undefined && ![site.id, patch.id].some((id) => otherIds.includes(id));
+    const dashboards = follow ? followSite(p.draft.dashboards, site.id, patch.id!) : p.draft.dashboards;
+    p.edit({ ...p.draft, dashboards, sites: p.draft.sites.map((s, k) => (k === i ? { ...s, ...patch } : s)) }, key);
+  };
   const others = p.draft.sites.filter((_, k) => k !== i);
   const otherIds = others.map((s) => s.id);
   // Energie, Lagepläne und Schaltpläne verweisen auf die ID. Ein neuer Standort mit derselben ID bleibt änderbar.
@@ -90,7 +96,8 @@ function siteForm(p: SetupPanel, i: number) {
     set({ areas: [...p.draft.sites[i].areas, area.area_id] });
   };
   const remove = () => {
-    p.edit({ ...p.draft, sites: p.draft.sites.filter((_, k) => k !== i) });
+    const dashboards = otherIds.includes(site.id) ? p.draft.dashboards : followSite(p.draft.dashboards, site.id, null);
+    p.edit({ ...p.draft, dashboards, sites: p.draft.sites.filter((_, k) => k !== i) });
     p.site = Math.max(0, i - 1);
     p.confirm = null;
   };

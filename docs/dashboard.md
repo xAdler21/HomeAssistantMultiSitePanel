@@ -8,9 +8,11 @@ und gibt das Ergebnis unverändert an HA zurück. Geprüft gegen das HA-Frontend
 ## Eingabe
 
 ```jsonc
-// StrategyInput (alle Felder optional: weglassen; null nur bei energy und language, sonst Fehler bad_json)
+// StrategyInput (alle Felder optional: weglassen; null nur bei energy, language und dashboard, sonst Fehler bad_json)
 { "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": false},
   "options": {"navbar": false, "energy": true},
+  "dashboard": "zuhause" | null,   // ID aus config.dashboards; null = das erste, unbekannt = Standardprofil
+  "device": "phone" | "desktop",   // welche Version des Dashboards (Standard desktop)
   "energy": EnergyConfig | null,   // Plan 7.1; gelesen werden nur nodes[].medium, nodes[].sensors, heating_systems[].id
   "language": "de" | "en",         // Überschriften; "en…" → Englisch, alles andere → Deutsch (Standard)
   "plans": [Plan] }                // Lagepläne (docs/architektur.md 2.1), normalisiert
@@ -27,13 +29,30 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
 
 | Pfad | Inhalt |
 |---|---|
-| `start` | Kopf: `markdown` „Hallo {{ user }}“. Sektionen: Wetter (nur mit `general.weather`, und wenn es die Entität gibt), Standorte (`multisite-site-card` je Standort; ohne Standorte stattdessen der Hinweis unten), Favoriten (Label `general.favorite_label`), Hinweise |
+| `start` | Abschnitte und Reihenfolge aus `profile.start` (siehe unten), Standard: Kopf `markdown` „Hallo {{ user }}“ und die Sektionen Wetter (nur mit `general.weather`, und wenn es die Entität gibt), Standorte (`multisite-site-card` je Standort; ohne Standorte stattdessen der Hinweis unten), Favoriten (Label `general.favorite_label`), Hinweise |
 | `orte` | alle `multisite-site-card` |
+| `alle-lichter`, `alle-zugaenge` | nur wenn das Profil sie nennt: je Standort eine Sektion, darin je Bereich die Lichter bzw. die Schlösser sowie `cover`/`binary_sensor` mit `device_class` `door`, `garage`, `garage_door`, `gate`, `opening`. Bereiche außerhalb aller Standorte fehlen |
 | `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich (`extra_areas`: ohne die Bereiche der eigenen Etagen) einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
 | `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |
 | Lagepläne | Sektion „Lageplan“ (`multisite-plan-card` je Plan) am Ende des Standort-Views, bei `floor` einer Etage des Standorts (Modus `floors`) am Ende von deren Subview; ohne Entwürfe, Pläne ohne Bild und Pläne ohne Standort |
 | `strom` | nur wenn `energy` Knoten mit `medium: electricity` hat: Flusskarte, Bilanzkarte, Verläufe |
 | `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe |
+
+### Dashboards und Profile
+
+`config.dashboards[]` hat je Gerät ein Profil (`phone`, `desktop`); Format in architektur.md 2.1.
+
+- `pages`: Reihenfolge der Views und die Knöpfe der Leiste, der erste View öffnet sich. Seiten, für die es nichts
+  zu zeigen gibt, entfallen; bleibt keine übrig, die der Benutzer sehen darf, kommt `start` dazu.
+- Standorte, die nicht in `pages` stehen, bekommen einen Reiter hinter `orte`, wenn das Dashboard sie zeigt
+  (`sites` leer = alle). Alle übrigen Views gibt es mit `visible: false`: ohne Reiter, aber über Verweise erreichbar
+  (auch für die Handy-Vorschau der Einrichtung).
+- `sites` begrenzt Standort-Kacheln, Favoriten, Hinweise, Lagepläne und die Seiten Licht und Zugang. Die Energie-Seiten
+  zeigen immer die ganze Topologie. Geräte in Bereichen ohne Standort bleiben auf der Startseite, die
+  von Entwürfen nicht.
+- `start`: `greeting` (immer im Kopf, egal an welcher Stelle), `weather`, `sites`, `favorites`, `alerts`, `electricity` (Flusskarte), `heat` (Heizungskarten),
+  `plans` (alle Lagepläne).
+- Ein Knopf der Leiste zu einem Standort fehlt bei Benutzern, die den Standort nicht sehen.
 
 **Ohne Standorte** (auch wenn es nur Entwürfe gibt) steht im View `start` an der Stelle der Standorte eine
 `markdown`-Karte. Admins: „Noch keine Standorte eingerichtet – Einrichtung über **Multi-Site** in der
@@ -148,15 +167,18 @@ cards:
       - { url: orte,   label: Orte,  icon: mdi:map-marker-multiple }
       - { url: strom,  label: Strom, icon: mdi:flash }   # nur wenn der View existiert
       - { url: waerme, label: Wärme, icon: mdi:fire }    # nur wenn der View existiert
-      - { label: Menü, icon: mdi:menu, tap_action: { action: toggle-menu }, hidden: "[[[ return navbar.isDesktop; ]]]" }
-    mobile: { safe_area: true, show_labels: true }
-    layout: { auto_padding: { mobile_px: 48 } }
+      - { label: Menü, icon: mdi:dots-horizontal, tap_action: { action: toggle-menu }, hidden: "[[[ return navbar.isDesktop; ]]]" }
+    mobile: { mode: floating, safe_area: true, show_labels: false }   # show_labels = profile.labels
+    desktop: { show_labels: false }
+    layout: { auto_padding: { mobile_px: 64 } }
     styles: …   # NAVBAR_STYLES in rust/strategy/src/lib.rs
   - type: custom:multisite-header-card   # nicht in Subviews
 ```
 
-- **Aussehen am Handy:** `styles` macht aus der hohen Karte eine flache, durchscheinende Leiste (49 px, am iPhone
-  64 px samt Abstand zum Home-Strich). `safe_area` setzt die Klasse, auf der das aufbaut.
+- Die Routen folgen `profile.pages`; `profile.bar: false` lässt die Leiste weg.
+- **Aussehen:** `styles` macht daraus eine schwebende, durchscheinende Leiste mit runden Ecken (52 px hoch, 12 px Abstand
+  zum Rand), die offene Seite als farbige Pille. `safe_area` setzt die Klasse, auf der der Abstand zum Home-Strich
+  des iPhones aufbaut.
 - **Kopfleiste:** `multisite-header-card` ist unsichtbar und blendet unter 768 px (Grenze von navbar-card) die
   Kopfleiste von HA aus, solange ihr View offen ist. Dafür gibt es in HA keine Einstellung; die Karte hängt ein
   `<style>` in `hui-root`. Ändert HA den Aufbau, erscheint nur die Kopfleiste wieder. Subviews behalten sie wegen
@@ -195,9 +217,18 @@ cards:
 ```yaml
 strategy:
   type: custom:multisite
+  dashboard: zuhause   # ID aus der Einrichtung (Seite „Dashboards“); Standard: das erste
   navbar: false   # Standard: navbar-card einfügen, wenn installiert
   energy: false   # Standard: Views strom/waerme, wenn die Topologie passende Knoten hat
 ```
+
+**Handy oder PC** entscheidet `deviceOf` (`src/strategy/input.ts`): Handy unter 768 px Breite (wie navbar-card) oder bei
+einem Touchgerät, dessen kurze Bildschirmseite unter 600 px liegt (Handy im Querformat). Überschreitet das Fenster die
+Grenze, erzeugt die Strategie das Dashboard neu (`config-refresh` an `hui-root`).
+
+**Dashboards in HA** legt die Einrichtung nach dem Speichern selbst an, benennt sie um und löscht sie
+(`src/shared/ha-dashboards.ts`, `lovelace/dashboards/*`): Adresse `multisite-<id>`, `strategy.dashboard: <id>`. Ein
+fremdes Dashboard unter derselben Adresse wird nie überschrieben, Dashboards aus YAML bleiben unberührt.
 
 `dashboard_path` gibt es nicht (Routen und Karten navigieren relativ, siehe oben).
 

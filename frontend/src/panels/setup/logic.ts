@@ -1,6 +1,6 @@
 // Reine Logik des Einrichtungs-Panels (ohne DOM): Verlauf, Entwurf im Browser, ID-Vorschlag, Registry aus hass,
 // Hinweise je Feld. Prüfen und Auflösen der Standorte macht der Rust-Kern (WASM), nicht dieses Modul.
-import type { HomeAssistant, Issue, SitesConfig } from "../../shared/types.ts";
+import type { Dashboard, HomeAssistant, Issue, Profile, SitesConfig } from "../../shared/types.ts";
 
 // --- Vergleich ------------------------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ export function writeDraft(storage: Pick<Storage, "setItem" | "removeItem">, use
 const UMLAUTS: Record<string, string> = { ä: "ae", ö: "oe", ü: "ue", ß: "ss" };
 
 /** ID aus dem Namen ([a-z0-9_]), eindeutig gegenüber `taken`. Reservierte IDs meldet die Prüfung im Kern. */
-export function suggestId(name: string, taken: readonly string[] = []): string {
+export function suggestId(name: string, taken: readonly string[] = [], fallback = "standort"): string {
   const base =
     name
       .toLowerCase()
@@ -87,10 +87,22 @@ export function suggestId(name: string, taken: readonly string[] = []): string {
       .normalize("NFKD")
       .replace(/[̀-ͯ]/g, "")
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "standort";
+      .replace(/^_+|_+$/g, "") || fallback;
   let id = base;
   for (let n = 2; taken.includes(id); n++) id = `${base}_${n}`;
   return id;
+}
+
+/** Verweise der Dashboards auf einen Standort mitziehen, wenn seine ID wechselt (`next`) oder er gelöscht wird (null).
+ *  Ein Dashboard nur für den gelöschten Standort behält den Verweis: ohne ihn würde es plötzlich alle zeigen. War er
+ *  die einzige Seite, bleibt die Startseite. */
+export function followSite(dashboards: readonly Dashboard[], old: string, next: string | null): Dashboard[] {
+  const swap = (list: string[]) => list.flatMap((id) => (id !== old ? [id] : next === null ? [] : [next]));
+  const profile = (x: Profile): Profile => {
+    const [pages, sites] = [swap(x.pages), swap(x.sites)];
+    return { ...x, pages: pages.length ? pages : ["start"], sites: sites.length ? sites : x.sites };
+  };
+  return dashboards.map((d) => ({ ...d, phone: profile(d.phone), desktop: profile(d.desktop) }));
 }
 
 // --- Registry aus hass (Format docs/architektur.md 2.1) -------------------------------------------
@@ -143,7 +155,7 @@ export function registryFromHass(hass: HassRegistry, labels: readonly Label[]) {
 export const fieldOf = (path: string): string => (path.includes(".") ? path.replace(/\[\d+\]$/, "") : path);
 
 const SHOWN =
-  /^(sites\[\d+\](\.(id|name|icon|image|mode|floors|areas|areas_title|important_label|users))?|general\.(weather|outdoor_temperature|domains|hide_label|favorite_label))$/;
+  /^(sites\[\d+\](\.(id|name|icon|image|mode|floors|areas|areas_title|important_label|users))?|general\.(weather|outdoor_temperature|domains|hide_label|favorite_label)|dashboards\[\d+\]\.(name|icon|(phone|desktop)\.(pages|sites|start)))$/;
 
 /** Hat das Formular für diesen Pfad ein Feld? Sonst erscheint der Hinweis oben in der Liste. */
 export const placed = (path: string): boolean => SHOWN.test(fieldOf(path));
@@ -154,7 +166,7 @@ export function siteIndex(path: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export type DiagnoseTarget = { section: "sites"; site: number | null } | { section: "general" | "energy" | "plans" | "automaton" } | null;
+export type DiagnoseTarget = { section: "sites"; site: number | null } | { section: "general" | "dashboards" | "energy" | "plans" | "automaton" } | null;
 
 /**
  * Wohin ein Hinweis aus multisite_panel/diagnose führt. Pfade haben das Präfix `sites.`, `energy.`, `plans.`
@@ -163,7 +175,8 @@ export type DiagnoseTarget = { section: "sites"; site: number | null } | { secti
 export function diagnoseTarget(path: string): DiagnoseTarget {
   const dot = path.indexOf(".");
   const [head, rest] = dot < 0 ? [path, ""] : [path.slice(0, dot), path.slice(dot + 1)];
-  if (head === "sites") return /^general\b/.test(rest) ? { section: "general" } : { section: "sites", site: siteIndex(rest) };
+  const page = /^(general|dashboards)\b/.exec(rest)?.[1] as "general" | "dashboards" | undefined;
+  if (head === "sites") return page ? { section: page } : { section: "sites", site: siteIndex(rest) };
   return head === "energy" || head === "plans" || head === "automaton" ? { section: head } : null;
 }
 

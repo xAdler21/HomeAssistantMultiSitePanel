@@ -44,18 +44,20 @@ export function renderEnergy(p: SetupPanel) {
   return html`
     ${banners(p)}
     ${unplaced.length ? html`<div class="card"><h2>${te(h, "setup.issues")}</h2>${messages(unplaced)}</div>` : nothing}
+    <div class="fit"><div class="workspace">
+    <div class="left">
     <div class="tabs" role="tablist">
       ${(Object.keys(TABS) as Tab[]).map((t) => {
         const errors = own.filter((x) => x.level === "error").map((x) => nodeIssue(cfg, x)).filter((at) => at && tabOf(cfg.nodes[at.index].medium) === t).length;
-        return html`<button role="tab" aria-selected=${t === s.tab ? "true" : "false"} @click=${() => ((s.tab = t), (s.drag = {}), pick(p, []))}>
+        return html`<button role="tab" style="--tab: ${MEDIUM_COLOR[TABS[t].media[0]]}" aria-selected=${t === s.tab ? "true" : "false"} @click=${() => ((s.tab = t), (s.drag = {}), pick(p, []))}>
           <ha-icon .icon=${TABS[t].icon}></ha-icon>${te(h, `setup.energy.tab.${t}`)}${errors ? html`<span class="badge">${errors}</span>` : nothing}
         </button>`;
       })}
     </div>
-    <div class="workspace ${p.room === "wide" || p.room === "tight" ? "beside" : ""}">
       ${whiteboard(p, cfg, own)}
-      ${i >= 0 ? nodeForm(p, cfg, i, own) : html`<section class="card inspector"><h2>${te(h, "setup.energy.howto")}</h2><ul class="help">${HOWTO.map((k) => html`<li>${te(h, k)}</li>`)}</ul></section>`}
     </div>
+      ${i >= 0 ? nodeForm(p, cfg, i, own) : html`<section class="card inspector"><h2>${te(h, "setup.energy.howto")}</h2><ul class="help">${HOWTO.map((k) => html`<li>${te(h, k)}</li>`)}</ul></section>`}
+    </div></div>
   `;
 }
 

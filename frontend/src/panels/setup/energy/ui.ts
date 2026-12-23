@@ -66,47 +66,26 @@ export const extraStyles = css`
   .sub .card-head {
     margin-bottom: 4px;
   }
-  .tabs {
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 14px;
-    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07);
-  }
-  .tabs button {
-    flex: 1 1 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
+  /* Breite des Bereichs, nicht des Fensters: die Handy-Vorschau nimmt davon weg */
+  .fit {
+    container-type: inline-size;
     min-width: 0;
-    min-height: 44px;
-    border: 0;
-    border-radius: 10px;
-    background: none;
-    color: var(--secondary-text-color);
-    font: inherit;
-    font-weight: var(--ha-font-weight-medium, 500);
-    cursor: pointer;
-    --mdc-icon-size: 20px;
   }
-  .tabs button[aria-selected="true"] {
-    background: var(--card-background-color, #fff);
-    color: var(--primary-color);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-  }
-  .workspace {
+  .workspace,
+  .left {
     display: grid;
     gap: 16px;
     align-items: start;
     min-width: 0;
   }
-  .workspace.beside {
-    grid-template-columns: minmax(0, 1fr) 340px;
-  }
-  .beside .inspector {
-    max-height: calc(100vh - var(--header-height, 56px) - 110px);
-    overflow-y: auto;
+  @container (min-width: 760px) {
+    .workspace {
+      grid-template-columns: minmax(0, 1fr) 340px;
+    }
+    .workspace > .inspector {
+      max-height: calc(100vh - var(--header-height, 56px) - 40px);
+      overflow-y: auto;
+    }
   }
   ul.help {
     display: grid;
@@ -170,9 +149,6 @@ export const extraStyles = css`
     color: var(--secondary-text-color);
     text-align: center;
     pointer-events: none;
-  }
-  a.btn {
-    text-decoration: none;
   }
 `;
 

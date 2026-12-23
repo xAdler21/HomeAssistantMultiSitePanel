@@ -511,3 +511,7 @@ Stand 2026-12-16. Abweichungen vom Plan oben, mit dem Nutzer geklärt oder aus s
 | E23 | Die Einrichtung zeigt am PC das echte Dashboard in einem Handy-Rahmen (`multisite-phone`, iframe) mit dem ungespeicherten Entwurf. | Wunsch des Nutzers, wie die Vorschau im Editor von 0.4. |
 | E24 | Am Handy zeigt die Flusskarte Kacheln je Zähler statt des Flussbilds, die Tabelle der Bilanz ist zugeklappt. | Rückmeldung des Nutzers: die Energieansicht war viel zu hoch. Am PC bleibt das Flussbild. |
 | E25 | Der Bereich Energie ist ein Whiteboard je Reiter (Strom, Heizung, Wasser) statt Knotenliste, Formular und Vorschau; neue Knotenart `group` (Rahmen, eine Verbindung für alle Mitglieder). | Wunsch des Nutzers. Die Zeichenfläche nutzt React Flow wie der Automaton-Editor. |
+| E26 | Beliebig viele Dashboards (`sites.dashboards[]`), jedes mit Handy- und PC-Profil: Seiten, Standorte, Abschnitte der Startseite, Leiste. Die Einrichtung legt sie in HA selbst an, benennt sie um und löscht sie. | Wunsch des Nutzers. Dashboards von vorher zeigen ohne Umbau das erste. |
+| E27 | Die Leiste schwebt mit runden Ecken und nur mit Symbolen, die offene Seite als farbige Pille; Beschriftung je Profil zuschaltbar. | Wunsch des Nutzers (Bildschirmfoto als Vorlage), flache Höhe und Durchsicht bleiben. |
+| E28 | Neue Seiten „Licht“ und „Zugang“ über alle Standorte, nur auf Wunsch. | In der Vorlage der Leiste des Nutzers vorhanden. |
+| E29 | Die Handy-Vorschau schiebt den Inhalt zur Seite, statt ihn zu überdecken. | Rückmeldung des Nutzers. |

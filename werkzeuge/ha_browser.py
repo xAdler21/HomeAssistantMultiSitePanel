@@ -307,6 +307,67 @@ def check_phone(page: Page, look: Any) -> list[str]:
     return problems
 
 
+def check_dashboards(page: Page, look: Any) -> list[str]:
+    """Zweites Dashboard in der Einrichtung anlegen: HA bekommt den Eintrag, Handy und PC zeigen Verschiedenes."""
+    small = page.viewport_size
+    problems = []
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"{HA}/multisite")
+    panel = page.locator("multisite-setup-panel")
+    panel.get_by_role("button", name="Dashboards").click()
+    row = panel.locator(".create").first
+    row.locator("input").fill("Zweites Haus")
+    row.get_by_role("button").click()
+    panel.evaluate("""(p) => {
+      const [first, d] = p.draft.dashboards;
+      const phone = { ...d.phone, pages: ["alle-lichter", "strom"] };
+      const desktop = { ...d.desktop, pages: ["orte", "start"], bar: false };
+      p.edit({ ...p.draft, dashboards: [first, { ...d, phone, desktop }] });
+    }""")
+    look("einrichtung-dashboards-neu")
+    panel.get_by_role("button", name="Speichern").click()
+    try:
+        panel.get_by_text("/multisite-zweites-haus", exact=True).wait_for(timeout=15000)
+    except TimeoutError as err:
+        problems.append(f"Dashboard nicht in Home Assistant angelegt: {err}"[:400])
+    look("einrichtung-dashboards")
+    # Vorschau auf der Energie-Seite: schiebt den Inhalt zur Seite, statt ihn zu überdecken
+    panel.get_by_role("button", name="Energie").click()
+    panel.get_by_role("button", name="Handy-Vorschau").click()
+    page.wait_for_timeout(1500)
+    gap = panel.evaluate("""(p) => {
+      const box = (tag) => p.renderRoot.querySelector(tag).getBoundingClientRect();
+      return [box("aside").width, box("aside").left - box("main").right];
+    }""")
+    if gap[0] < 200 or gap[1] < -1:
+        problems.append(f"Handy-Vorschau überdeckt die Energie-Seite: {gap}")
+    look("einrichtung-energie-handy")
+    page.goto(f"{HA}/multisite-zweites-haus")
+    page.wait_for_timeout(6000)
+    look("zweites-pc")
+    if not page.url.endswith("/orte"):
+        problems.append(f"PC-Version öffnet {page.url} statt orte")
+    # schmaler ziehen: ohne Neuladen kommt die Handy-Version
+    page.set_viewport_size(small)
+    page.wait_for_timeout(5000)
+    if not page.evaluate(LAYOUT)["bar"]:
+        problems.append("Nach dem Verkleinern fehlt die Leiste der Handy-Version")
+    # HA behält beim Neuerzeugen die Nummer des Views; gezeigt werden muss trotzdem die Seite aus der Adresse
+    view = page.evaluate("""() => {
+      let node = document.querySelector("home-assistant");
+      for (const tag of ["home-assistant-main", "ha-panel-lovelace", "hui-root"]) node = node.shadowRoot.querySelector(tag);
+      return node.lovelace.config.views[node.shadowRoot.querySelector("hui-view").index].path;
+    }""")
+    if view != "orte":
+        problems.append(f"Nach dem Verkleinern steht {view} statt orte da")
+    page.goto(f"{HA}/multisite-zweites-haus")
+    page.wait_for_timeout(6000)
+    look("zweites-handy")
+    if not page.url.endswith("/alle-lichter"):
+        problems.append(f"Handy-Version öffnet {page.url} statt alle-lichter")
+    return problems
+
+
 def run(page: Page, shots: Path) -> list[str]:
     problems: list[str] = []
     page.on("pageerror", lambda e: problems.append(f"JS-Fehler auf {page.url}: {e} {e.stack or ''}"[:900]))
@@ -372,6 +433,7 @@ def run(page: Page, shots: Path) -> list[str]:
     look("raum-zugeordnet")
 
     problems += check_navbar(page, views, look)
+    problems += check_dashboards(page, look)
     problems += check_phone(page, look)
 
     # Offenes Dashboard: Neuladen der Integration und Neustart von HA

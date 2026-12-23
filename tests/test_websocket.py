@@ -40,7 +40,7 @@ async def test_subscribe_and_save(hass: HomeAssistant, hass_ws_client: WebSocket
     assert (await client.receive_json())["success"]
     first = (await client.receive_json())["event"]
     assert first["sites"]["sites"] == []
-    assert first["version"] == "1.0.2"
+    assert first["version"] == "1.1.0"
 
     await client.send_json_auto_id({"type": "multisite_panel/sites/save", "config": SITES})
     updated = (await client.receive_json())["event"]
@@ -103,6 +103,24 @@ async def test_export_import_roundtrip(hass: HomeAssistant, hass_ws_client: WebS
         hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data.sites["sites"][0]["id"]
         == "lindenstrasse"
     )
+
+
+async def test_import_keeps_dashboards(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """0.4 und Exporte vor 1.1 kennen keine Dashboards: die vorhandenen bleiben."""
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+
+    async def dashboards(source: str, content: dict[str, Any]) -> list[str]:
+        text = json.dumps(content)
+        await client.send_json_auto_id({"type": "multisite_panel/import", "text": text, "source": source})
+        assert (await client.receive_json())["success"]
+        data = hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data
+        return [d["id"] for d in data.sites["dashboards"]]
+
+    config = {"sites": [], "dashboards": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]}
+    assert await dashboards("export", {"sites": config}) == ["a", "b"]
+    assert await dashboards("export", {"sites": {"sites": []}}) == ["a", "b"]
+    assert await dashboards("v04", {"standorte": [{"id": "nord", "name": "Nord"}]}) == ["a", "b"]
 
 
 async def test_import_v04_storage_file(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:

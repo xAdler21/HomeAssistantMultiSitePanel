@@ -2,9 +2,11 @@
 // Der Entwurf der Standorte liegt im Browser (je Benutzer), geprüft wird beim Tippen über den Rust-Kern (WASM).
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { loadCore } from "../../shared/core.ts";
-import type { ConfigPayload, HomeAssistant, Issue, SitesConfig } from "../../shared/types.ts";
+import type { HaDashboard } from "../../shared/ha-dashboards.ts";
+import type { ConfigPayload, Device, HomeAssistant, Issue, SitesConfig } from "../../shared/types.ts";
 import { apiError, saveSites, subscribeConfig, subscribeLabels } from "../../shared/ws.ts";
 import { assignState, renderAssign } from "./assign.ts";
+import { currentDashboard, loadLinks, renderDashboards, syncAfterSave } from "./dashboards.ts";
 import { diagnoseState, loadDiagnose, renderDiagnose } from "./diagnose.ts";
 import { energySection } from "./energy/index.ts";
 import { iconButton, messages } from "./form.ts";
@@ -14,7 +16,7 @@ import {
   type History, type Label, type StoredDraft,
 } from "./logic.ts";
 import { heatingSection } from "./heating/index.ts";
-import { phonePossible, previewDraft } from "./phone.ts";
+import { phonePossible, previewDraft, type Phone } from "./phone.ts";
 import { plansSection } from "./plans/index.ts";
 import { renderPreview, renderSites } from "./sites.ts";
 import { styles } from "./styles.ts";
@@ -56,7 +58,7 @@ export interface SectionDraft {
  *   `requestUpdate()`, Standort-Entwurf `draft`/`edit()`. Eigene Daten hält das Modul selbst.
  * - `preview(p)` (optional): rechte Spalte; `nothing` = keine Vorschau.
  * - `roomy` (optional): braucht die ganze Breite; die Handy-Vorschau klappt dann nur auf.
- * - `phone(p)` (optional): View, den die Handy-Vorschau zu diesem Bereich zeigt; ohne ihn keine Handy-Vorschau.
+ * - `phone(p)` (optional): View, den die Handy-Vorschau zu diesem Bereich zeigt; ohne ihn oder undefined keine Handy-Vorschau.
  * - `enter(p)` (optional): beim Öffnen des Bereichs, z. B. Daten laden.
  * - `draft` (optional): eigener Entwurf; ohne ihn gelten Kopfzeile und Strg+S für die Standorte.
  * - `errors(p)` (optional): Zahl der Fehler für die Navigation.
@@ -67,7 +69,7 @@ export interface SectionModule {
   roomy?: boolean;
   render(p: SetupPanel): unknown;
   preview?(p: SetupPanel): unknown;
-  phone?(p: SetupPanel): string;
+  phone?(p: SetupPanel): string | undefined;
   enter?(p: SetupPanel): void;
   draft?: SectionDraft;
   errors?(p: SetupPanel): number;
@@ -76,6 +78,8 @@ export interface SectionModule {
 
 const SECTIONS = {
   general: { icon: "mdi:tune-variant", render: renderGeneral, enter: enterGeneral, phone: () => "start" },
+  // Die PC-Version zeigt die Vorschau im Handy-Rahmen nicht
+  dashboards: { icon: "mdi:view-dashboard-outline", render: renderDashboards, enter: (p) => void loadLinks(p), phone: (p) => (p.device === "phone" ? currentDashboard(p).phone.pages[0] : undefined) },
   sites: { icon: "mdi:home-group", render: renderSites, preview: (p) => (p.draft.sites.length ? renderPreview(p) : nothing), phone: (p) => p.draft.sites[Math.min(p.site, p.draft.sites.length - 1)]?.id ?? "start" },
   assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign, phone: () => "orte" },
   energy: energySection,
@@ -96,6 +100,9 @@ export class SetupPanel extends LitElement {
     room: { state: true },
     drawer: { state: true },
     site: { state: true },
+    dash: { state: true },
+    device: { state: true },
+    links: { state: true },
     hist: { state: true },
     saved: { state: true },
     issues: { state: true },
@@ -115,10 +122,15 @@ export class SetupPanel extends LitElement {
   declare route: unknown;
   declare panel: unknown;
   declare section: Section;
-  /** Handy-Vorschau: Spalte daneben, Spalte mit schmaler Navigation, ausklappbar, kein Platz */
-  declare room: "wide" | "tight" | "drawer" | "none";
+  /** Platz für die Handy-Vorschau: daneben, daneben mit schmaler Navigation, ausklappbar, ausklappbar statt der
+   *  Navigation, gar keiner */
+  declare room: "wide" | "tight" | "drawer" | "small" | "none";
   declare drawer: boolean;
   declare site: number;
+  /** Bereich „Dashboards“: gewähltes Dashboard, Handy- oder PC-Version, Einträge in HA (undefined: noch nicht geladen) */
+  declare dash: number;
+  declare device: Device;
+  declare links: HaDashboard[] | undefined;
   declare hist: History<SitesConfig> | undefined;
   declare saved: SitesConfig | undefined;
   declare issues: Issue[];
@@ -139,6 +151,8 @@ export class SetupPanel extends LitElement {
   assign = assignState();
   diag = diagnoseState();
   transfer = transferState();
+  /** Anleitung auf der Seite „Standorte“ aufgeklappt */
+  guide?: boolean;
   private byField = new Map<string, Issue[]>();
   private generation = 0;
   private started = false;
@@ -146,8 +160,10 @@ export class SetupPanel extends LitElement {
   /** Breite des Panels ohne die Seitenleiste von HA, in Stufen der Aufteilung */
   private size = new ResizeObserver(([entry]) => {
     const w = entry.contentRect.width;
-    this.room = w >= 1240 ? "wide" : w >= 980 ? "tight" : w >= 600 ? "drawer" : "none";
+    this.room = w >= 1240 ? "wide" : w >= 980 ? "tight" : w >= 760 ? "drawer" : w >= 600 ? "small" : "none";
   });
+  /** zuletzt gezeigter View der Handy-Vorschau: sie bleibt nach dem Einklappen geladen und gleitet nur hinaus */
+  private phonePath?: string;
   private noteTimer?: ReturnType<typeof setTimeout>;
   private resolveMemo?: { deps: unknown[]; value: Record<string, Resolved> };
 
@@ -160,6 +176,8 @@ export class SetupPanel extends LitElement {
     this.room = "none";
     this.drawer = false;
     this.site = 0;
+    this.dash = 0;
+    this.device = "phone";
     this.issues = [];
     this.labels = [];
     this.users = [];
@@ -254,10 +272,14 @@ export class SetupPanel extends LitElement {
     this.saved = config;
     if (!this.hist || !old) {
       this.hist = history(config);
-      const stored = readDraft(localStorage, this.userId);
+      const found = readDraft(localStorage, this.userId);
+      // Entwürfe vor 1.1 kennen keine Dashboards
+      const fill = (c: SitesConfig): SitesConfig => ({ ...c, dashboards: c.dashboards ?? config.dashboards });
+      const stored = found && { ...found, draft: fill(found.draft), base: fill(found.base) };
       if (stored && !same(stored.draft, config)) this.restore = stored;
     } else if (same(this.hist.present, old)) {
-      this.hist = replace(this.hist, config);
+      // Rückgängig führte hinter die fremde Änderung zurück, Speichern löschte sie dann ohne Hinweis
+      if (!same(old, config)) this.hist = history(config);
     } else if (!this.saving && !same(old, config)) {
       this.external = true; // Entwurf behalten, nur Hinweis
     }
@@ -312,7 +334,9 @@ export class SetupPanel extends LitElement {
   }
 
   private undo(): void {
-    if (this.hist) this.hist = undoStep(this.hist);
+    if (!this.hist) return;
+    this.hist = undoStep(this.hist);
+    if (this.hist.present === this.discarded) this.external = true;
   }
 
   private redo(): void {
@@ -324,6 +348,7 @@ export class SetupPanel extends LitElement {
     if (this.hasErrors) return this.toast(tx(this.hass, "setup.save_blocked"), true);
     this.saving = true;
     const sent = this.hist.present;
+    const old = this.saved!;
     try {
       const { config } = await saveSites(this.hass, sent);
       this.saved = config;
@@ -332,6 +357,7 @@ export class SetupPanel extends LitElement {
       this.external = false;
       this.restore = undefined;
       this.toast(tx(this.hass, "common.saved"));
+      void syncAfterSave(this, old, config);
     } catch (err) {
       const e = apiError(err);
       this.issues = e.issues; // an den Feldern, bis zur nächsten Änderung
@@ -351,8 +377,14 @@ export class SetupPanel extends LitElement {
     this.restore = undefined;
   }
 
+  /** Verworfener Entwurf von vor einer fremden Änderung: holt Rückgängig ihn zurück, gilt der Hinweis wieder */
+  private discarded?: SitesConfig;
+
   private discardDraft(): void {
-    if (this.hist && this.saved) this.hist = record(this.hist, this.saved); // bleibt rückgängig zu machen
+    if (this.hist && this.saved) {
+      if (this.external) this.discarded = this.hist.present;
+      this.hist = record(this.hist, this.saved); // bleibt rückgängig zu machen
+    }
     this.external = false;
   }
 
@@ -383,6 +415,11 @@ export class SetupPanel extends LitElement {
     this.note = { text, error };
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => (this.note = undefined), error ? 8000 : 3000);
+  }
+
+  /** Dashboards in HA haben sich geändert: die Handy-Vorschau sucht sich ihres neu. */
+  reloadPhone(): void {
+    this.renderRoot.querySelector<Phone>("multisite-phone")?.reload();
   }
 
   private onKey = (e: KeyboardEvent): void => {
@@ -431,6 +468,10 @@ export class SetupPanel extends LitElement {
     const phone = phonePossible && ready && this.room !== "none" ? mod.phone?.(this) : undefined;
     const beside = !mod.roomy && (this.room === "wide" || this.room === "tight");
     const showPhone = phone !== undefined && (beside || this.drawer);
+    if (this.room === "none") this.phonePath = undefined;
+    else if (showPhone) this.phonePath = phone;
+    // Navigation nur mit Symbolen: immer, wenn der Platz knapp ist oder ein breiter Bereich die Vorschau daneben hat
+    const mini = mod.roomy ? showPhone || this.room === "tight" : showPhone && this.room !== "wide";
     const banner = (text: string, actions: unknown) => html`<div class="banner ${this.narrow ? "narrow-banner" : ""}" role="status"><span class="grow">${text}</span>${actions}</div>`;
     return html`
       <header class=${this.narrow ? "narrow" : ""}>
@@ -463,15 +504,15 @@ export class SetupPanel extends LitElement {
               <button class="btn" @click=${() => (this.external = false)}>${tx(h, "setup.dismiss")}</button>`,
           )
         : nothing}
-      <div class="layout ${this.narrow ? "narrow" : ""} ${showPhone && beside ? `with-phone ${this.room}` : ""} ${mod.roomy ? `roomy ${this.room}` : ""}">
+      <div class="layout ${this.room} ${this.narrow ? "narrow" : ""} ${showPhone ? "with-phone" : ""} ${mini ? "mini" : ""} ${mod.roomy ? "roomy" : ""}">
         ${this.renderNav()}
         <main>
           ${ready
-            ? html`${this.section === "general" || this.section === "sites" ? this.renderUnplaced() : nothing}${mod.render(this)}${preview}`
+            ? html`${["general", "dashboards", "sites"].includes(this.section) ? this.renderUnplaced() : nothing}${mod.render(this)}${preview}`
             : html`<div class="card">${this.failed ? html`<span class="msg error">${tx(h, "setup.load_failed", { message: this.failed })}</span>` : tx(h, "common.loading")}</div>`}
         </main>
-        ${showPhone
-          ? html`<aside class=${beside ? "" : "drawer"}><multisite-phone .hass=${h} .path=${phone} .draft=${previewDraft(this)}></multisite-phone></aside>`
+        ${ready && this.phonePath !== undefined
+          ? html`<aside ?inert=${!showPhone}><multisite-phone .hass=${h} .path=${this.phonePath} .draft=${previewDraft(this)}></multisite-phone></aside>`
           : nothing}
       </div>
       ${this.note ? html`<div class="toast ${this.note.error ? "error" : ""}" role="status">${this.note.text}</div>` : nothing}
@@ -483,7 +524,7 @@ export class SetupPanel extends LitElement {
     const sections = Object.keys(SECTIONS) as Section[];
     const errors = (s: Section) =>
       (SECTIONS[s] as SectionModule).errors?.(this) ??
-      this.issues.filter((i) => i.level === "error" && (s === "sites" ? siteIndex(i.path) !== null : s === "general" && i.path.startsWith("general"))).length;
+      this.issues.filter((i) => i.level === "error" && (s === "sites" ? siteIndex(i.path) !== null : (s === "general" || s === "dashboards") && i.path.startsWith(s))).length;
     // Ungespeichertes in einem anderen Entwurf als dem des offenen Bereichs (sonst zeigt es die Kopfzeile)
     const current = this.draftOf(this.section);
     const pending = (s: Section) => (s === "sites" || (SECTIONS[s] as SectionModule).draft !== undefined) && this.draftOf(s) !== current && this.draftOf(s).dirty(this);

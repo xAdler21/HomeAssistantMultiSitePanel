@@ -202,7 +202,11 @@ async def ws_import(
     if isinstance(plans, list):
         # vor dem Speichern prüfen, damit ein Fehler nichts halb einspielt
         normalize_plans(data.core, plans, content.get("sites"))
-    await async_save_sites(hass, data, content.get("sites") or {})
+    sites = content.get("sites") or {}
+    # 0.4 und Exporte vor 1.1 kennen keine Dashboards: die vorhandenen behalten
+    if isinstance(sites, dict) and (msg["source"] == "v04" or "dashboards" not in sites):
+        sites = {**sites, "dashboards": data.sites.get("dashboards", [])}
+    await async_save_sites(hass, data, sites)
     await data.stores.energy.async_save(energy)
     data.energy = energy
     if isinstance(plans, list):

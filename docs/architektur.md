@@ -72,14 +72,26 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
     "hide_label": "ausblenden", "favorite_label": "favorit",
     "domains": ["light","switch","cover","climate","fan","lock","valve","media_player","scene","script","button","input_boolean"],
     
-  }
+  },
+  // mindestens eines (sonst ergänzt sites_normalize „zuhause“); das erste gilt für Dashboards ohne `strategy.dashboard`
+  "dashboards": [{
+    "id": "zuhause", "name": "Zuhause", "icon": "mdi:home",   // Fehler invalid_id, duplicate_id, missing_name
+    "phone": {                     // Handy-Version; "desktop" (PC) genauso
+      "pages": ["start", "orte", "strom", "waerme"],   // dazu alle-lichter, alle-zugaenge und Standort-IDs
+      "sites": [],                 // leer = alle; Unbekanntes bleibt stehen (Warnung unknown_entry)
+      "start": ["greeting", "weather", "sites", "favorites", "alerts"],   // dazu electricity, heat, plans
+      "bar": true, "labels": false
+    },
+    "desktop": {}
+  }]
 }
 
 // Registry (aus hass.entities/devices/areas/floors/labels bzw. den Registern im Backend)
 {
   "entities": [{"entity_id": "light.x", "device_id": "d1"|null, "area_id": "a1"|null, "labels": [],
                 "hidden": false, "disabled": false, "entity_category": null|"config"|"diagnostic",
-                "name": "Anzeigename"|null}],
+                "name": "Anzeigename"|null,
+                "device_class": "door"}],            // optional, nur StrategyInput (Seite „Zugang“)
   "devices":  [{"id": "d1", "area_id": "a1"|null, "via_device_id": null, "parent_device_id": null, "name": "…"}],
   "areas":    [{"area_id": "a1", "name": "Küche", "floor_id": "f1"|null, "labels": [], "icon": null}],
   "floors":   [{"floor_id": "f1", "name": "EG", "level": 0, "icon": null}],
@@ -89,7 +101,7 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 
 // StrategyInput – alle Felder optional, config muss normalisiert sein
 { "config": SitesConfig, "registry": Registry, "user": {"id": "…", "is_admin": true},
-  "options": {"navbar": false, "energy": true}, "energy": EnergyConfig|null, "language": "de"|"en"|null,
+  "options": {"navbar": false, "energy": true}, "dashboard": "zuhause"|null, "device": "phone"|"desktop", "energy": EnergyConfig|null, "language": "de"|"en"|null,
   "plans": [Plan] }                // normalisiert, wie `plans` aus config/subscribe
 
 // PlansConfig (Store multisite_panel.plans, Version 1); unbekannte Schlüssel bleiben erhalten (auch je Plan/Punkt)

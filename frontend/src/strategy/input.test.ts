@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as core from "../wasm/pkg/msp_wasm.js";
 import type { ConfigPayload, HomeAssistant } from "../shared/types.ts";
-import { errorDashboard, hasNavbarResource, registrySnapshot, strategyInput } from "./input.ts";
+import { deviceOf, errorDashboard, hasNavbarResource, registrySnapshot, strategyInput } from "./input.ts";
 
 core.initSync({ module: readFileSync(new URL("../wasm/pkg/msp_wasm_bg.wasm", import.meta.url)) });
 
@@ -32,7 +32,7 @@ const payload = {
   },
   energy: { nodes: [], edges: [], heating_systems: [] },
   plans: [],
-  version: "1.0.2",
+  version: "1.1.0",
 } as unknown as ConfigPayload;
 
 test("Registry-Schnappschuss im Format des Kerns", () => {
@@ -55,6 +55,20 @@ test("Der Rust-Kern nimmt die Eingabe an: Standort-View, Etagen-Subview, navbar"
   assert.ok(cards.includes("custom:multisite-site-card") && cards.includes("custom:multisite-floor-card"));
   assert.ok(!cards.includes("custom:navbar-card"));
   assert.ok(generate(true).views.every((v) => v.sections.at(-1)?.cards[0].type === "custom:navbar-card"));
+});
+
+test("Handy- und PC-Version", () => {
+  assert.equal(deviceOf(393, true, 393), "phone");
+  assert.equal(deviceOf(852, true, 393), "phone"); // Querformat
+  assert.equal(deviceOf(700, false, 1080), "phone"); // schmales Fenster
+  assert.equal(deviceOf(1024, true, 768), "desktop"); // Tablet
+  const profile = { pages: ["start"], sites: [], start: ["sites"], bar: true, labels: false };
+  const dashboards = [{ id: "a", name: "A", icon: "mdi:home", phone: { ...profile, pages: ["birkenweg"] }, desktop: profile }];
+  const first = (device: "phone" | "desktop") => {
+    const input = strategyInput({ ...payload, sites: { ...payload.sites, dashboards } }, hass, { navbar: false, energy: true }, "a", device);
+    return (JSON.parse(core.strategy_generate(JSON.stringify(input))) as { views: { path: string }[] }).views[0].path;
+  };
+  assert.deepEqual([first("phone"), first("desktop")], ["birkenweg", "start"]);
 });
 
 test("Wetterkarte nur, wenn es die Entität gibt", () => {

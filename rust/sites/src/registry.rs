@@ -45,6 +45,9 @@ pub struct EntityEntry {
     /// Anzeigename (im Frontend `hass.formatEntityName`), None = aus der ID
     #[serde(default)]
     pub name: Option<String>,
+    /// Attribut `device_class`; nur die Strategie im Browser liefert es (Seite „Zugang“)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_class: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HomeAssistant, SitesConfig } from "../../shared/types.ts";
 import {
-  canon, diagnoseTarget, draftKey, fieldOf, history, issuesByField, placed, readDraft, record, redo, registryFromHass, replace, siteIndex, suggestId, undo, writeDraft,
+  canon, diagnoseTarget, draftKey, fieldOf, followSite, history, issuesByField, placed, readDraft, record, redo, registryFromHass, replace, siteIndex, suggestId, undo, writeDraft,
 } from "./logic.ts";
 
 test("Vergleich unabhängig von der Reihenfolge der Schlüssel", () => {
@@ -68,6 +68,17 @@ test("ID-Vorschlag aus dem Namen", () => {
   assert.equal(suggestId("Gartenhaus", ["gartenhaus", "gartenhaus_2"]), "gartenhaus_3");
 });
 
+test("Dashboards folgen den Standorten", () => {
+  const profile = (pages: string[], sites: string[]) => ({ pages, sites, start: [], bar: true, labels: false });
+  const list = [{ id: "a", name: "A", icon: "", phone: profile(["start", "haus"], ["haus", "hof"]), desktop: profile(["start"], ["haus"]) }];
+  const [renamed] = followSite(list, "haus", "villa");
+  assert.deepEqual([renamed.phone.pages, renamed.phone.sites, renamed.desktop.sites], [["start", "villa"], ["villa", "hof"], ["villa"]]);
+  const [removed] = followSite(list, "haus", null);
+  assert.deepEqual([removed.phone.pages, removed.phone.sites, removed.desktop.sites], [["start"], ["hof"], ["haus"]]);
+  const [last] = followSite([{ ...list[0], phone: profile(["haus"], ["haus"]) }], "haus", null);
+  assert.deepEqual([last.phone.pages, last.phone.sites], [["start"], ["haus"]], "war er die einzige Seite, bleibt die Startseite");
+});
+
 test("Registry aus hass im Format des Kerns", () => {
   const hass = {
     states: { "light.a": { entity_id: "light.a", state: "on", attributes: { friendly_name: "Licht A" }, last_changed: "" } },
@@ -102,6 +113,8 @@ test("Hinweise den Feldern zuordnen", () => {
   assert.equal(placed("sites[2]"), true);
   assert.equal(placed("general.domains"), true);
   assert.equal(placed("sites[0].energy_node"), false);
+  assert.equal(placed("dashboards[0].phone.pages"), true);
+  assert.equal(placed("dashboards[0].id"), false);
   assert.equal(placed(""), false);
   assert.equal(siteIndex("sites[12].areas[0]"), 12);
   assert.equal(siteIndex("general.weather"), null);
@@ -118,6 +131,7 @@ test("Ziel eines Diagnose-Hinweises", () => {
   assert.deepEqual(diagnoseTarget("sites.sites[2].floors[0]"), { section: "sites", site: 2 });
   assert.deepEqual(diagnoseTarget("sites"), { section: "sites", site: null });
   assert.deepEqual(diagnoseTarget("sites.general.weather"), { section: "general" });
+  assert.deepEqual(diagnoseTarget("sites.dashboards[1].phone.pages"), { section: "dashboards" });
   assert.deepEqual(diagnoseTarget("energy.nodes.netz.sensors.power"), { section: "energy" });
   assert.deepEqual(diagnoseTarget("energy"), { section: "energy" });
   assert.deepEqual(diagnoseTarget("automaton.flur.nodes[1]"), { section: "automaton" });

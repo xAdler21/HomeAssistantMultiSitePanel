@@ -40,9 +40,34 @@ export interface General {
   [extra: string]: unknown;
 }
 
+export type Device = "phone" | "desktop";
+
+/** Was ein Dashboard auf einem Gerät zeigt (Rust: msp_sites::model::Profile) */
+export interface Profile {
+  /** Seiten in Reihenfolge: feste Seiten oder Standort-IDs */
+  pages: string[];
+  /** leer = alle Standorte */
+  sites: string[];
+  /** Abschnitte der Startseite */
+  start: string[];
+  bar: boolean;
+  labels: boolean;
+  [extra: string]: unknown;
+}
+
+export interface Dashboard {
+  id: string;
+  name: string;
+  icon: string;
+  phone: Profile;
+  desktop: Profile;
+  [extra: string]: unknown;
+}
+
 export interface SitesConfig {
   sites: Site[];
   general: General;
+  dashboards: Dashboard[];
 }
 
 export type Medium = "electricity" | "heat" | "gas" | "oil" | "wood" | "water";

@@ -9,6 +9,10 @@ pub struct SitesConfig {
     pub sites: Vec<Site>,
     #[serde(default)]
     pub general: General,
+    /// Dashboards, die die Strategie erzeugt; nach `normalize` mindestens eines. Das erste gilt auch für
+    /// Dashboards ohne `dashboard:` in der Strategie.
+    #[serde(default)]
+    pub dashboards: Vec<Dashboard>,
     /// Unbekannte Schlüssel bleiben erhalten
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
@@ -85,6 +89,107 @@ impl Default for General {
     }
 }
 
+/// Ein Dashboard mit getrennter Handy- und PC-Version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Dashboard {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_icon")]
+    pub icon: String,
+    #[serde(default)]
+    pub phone: Profile,
+    #[serde(default)]
+    pub desktop: Profile,
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Dashboard {
+    fn default() -> Self {
+        Self {
+            id: "zuhause".into(),
+            name: "Zuhause".into(),
+            icon: default_icon(),
+            phone: Profile::default(),
+            desktop: Profile::default(),
+            extra: Map::new(),
+        }
+    }
+}
+
+/// Was ein Dashboard auf einem Gerät zeigt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Profile {
+    /// Seiten in Reihenfolge (Leiste unten bzw. Reiter oben), die erste öffnet sich: `PAGES` oder Standort-IDs
+    #[serde(default = "default_pages")]
+    pub pages: Vec<String>,
+    /// Standort-IDs, die das Dashboard zeigt; leer = alle
+    #[serde(default)]
+    pub sites: Vec<String>,
+    /// Abschnitte der Startseite in Reihenfolge: `START_BLOCKS`
+    #[serde(default = "default_start")]
+    pub start: Vec<String>,
+    /// Leiste unten (braucht navbar-card)
+    #[serde(default = "default_true")]
+    pub bar: bool,
+    /// Beschriftung unter den Symbolen der Leiste
+    #[serde(default)]
+    pub labels: bool,
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            pages: default_pages(),
+            sites: Vec::new(),
+            start: default_start(),
+            bar: true,
+            labels: false,
+            extra: Map::new(),
+        }
+    }
+}
+
+/// Feste Seiten (= View-Pfade); dazu kommen die Standorte mit ihrer ID.
+pub const PAGES: [&str; 6] = [
+    "start",
+    "orte",
+    "alle-lichter",
+    "alle-zugaenge",
+    "strom",
+    "waerme",
+];
+pub const START_BLOCKS: [&str; 8] = [
+    "greeting",
+    "weather",
+    "sites",
+    "favorites",
+    "alerts",
+    "electricity",
+    "heat",
+    "plans",
+];
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_string()).collect()
+}
+
+pub fn default_pages() -> Vec<String> {
+    strings(&["start", "orte", "strom", "waerme"])
+}
+
+fn default_start() -> Vec<String> {
+    strings(&START_BLOCKS[..5])
+}
+
+fn default_true() -> bool {
+    true
+}
+
 pub fn default_icon() -> String {
     "mdi:home".into()
 }
@@ -122,5 +227,5 @@ pub const DEFAULT_DOMAINS: [&str; 12] = [
 ];
 
 pub fn default_domains() -> Vec<String> {
-    DEFAULT_DOMAINS.iter().map(|d| (*d).to_string()).collect()
+    strings(&DEFAULT_DOMAINS)
 }

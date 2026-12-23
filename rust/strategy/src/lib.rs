@@ -7,9 +7,9 @@ pub mod api;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use msp_sites::model::{Site, SiteMode, SitesConfig};
+use msp_sites::model::{Profile, Site, SiteMode, SitesConfig};
 use msp_sites::plans::Plan;
 use msp_sites::registry::{EntityEntry, Registry};
 use msp_sites::resolve::{Resolved, resolve};
@@ -33,9 +33,23 @@ pub struct StrategyInput {
     /// Sprache der Überschriften: `en…` → Englisch, sonst Deutsch
     #[serde(default)]
     pub language: Option<String>,
+    /// ID aus `config.dashboards`; fehlt sie, gilt das erste
+    #[serde(default)]
+    pub dashboard: Option<String>,
+    /// Handy- oder PC-Version des Dashboards
+    #[serde(default)]
+    pub device: Device,
     /// Lagepläne (`plans` aus `config/subscribe`); je Plan eine Karte im View seines Standorts bzw. seiner Etage
     #[serde(default)]
     pub plans: Vec<Plan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Device {
+    Phone,
+    #[default]
+    Desktop,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -91,21 +105,29 @@ pub struct HeatingSystem {
     pub id: String,
 }
 
-/// navbar-card am Handy wie eine iOS-Leiste: flach, durchscheinend, kleine Beschriftung statt der hohen Karte.
-/// Der Home-Strich braucht nur die unteren 20 der 34 px Rand, die das iPhone meldet.
+/// navbar-card als schwebende, durchscheinende Leiste: flach, rund, die offene Seite als farbige Pille.
+/// Der Home-Strich des iPhones braucht nur die unteren 26 der 34 px Rand, die es meldet.
 const NAVBAR_STYLES: &str = "\
-.navbar.mobile .navbar-card {
-  padding: 5px 4px max(5px, calc(var(--safe-area-inset-bottom, 0px) - 14px)) !important;
-  border-width: 0.5px 0 0 !important;
-  border-radius: 0;
-  box-shadow: none;
-  background: color-mix(in srgb, var(--card-background-color) 80%, transparent);
+.navbar .navbar-card {
+  box-sizing: border-box;
+  padding: 6px !important;
+  gap: 2px;
+  border-radius: 24px !important;
+  background: color-mix(in srgb, var(--card-background-color) 82%, transparent);
   -webkit-backdrop-filter: saturate(1.8) blur(20px);
   backdrop-filter: saturate(1.8) blur(20px);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 8%, transparent), 0 2px 12px rgba(0, 0, 0, 0.22) !important;
 }
-.navbar.mobile .button { height: 25px; background: none; }
-.navbar.mobile .label { font-size: 10px; line-height: 14px; color: var(--secondary-text-color); }
-.navbar.mobile .label.active { color: var(--primary-color); }
+.navbar.mobile .navbar-card {
+  width: calc(100% - 24px) !important;
+  max-width: 440px;
+  margin-bottom: max(10px, calc(var(--safe-area-inset-bottom, 0px) - 8px)) !important;
+}
+.navbar .route, .navbar .button { height: 40px; border-radius: 18px; }
+.navbar .button { max-width: 72px; }
+.navbar .route:has(.label) .button { height: 26px; border-radius: 13px; }
+.navbar .label { flex: none; font-size: 10px; line-height: 14px; color: var(--secondary-text-color); }
+.navbar .label.active { color: var(--primary-color); }
 ";
 
 /// Überschriften; Namen von Standorten, Etagen und Bereichen kommen aus der Konfiguration bzw. aus HA.
@@ -114,6 +136,8 @@ struct Texts {
     places: &'static str,
     electricity: &'static str,
     heat: &'static str,
+    lights: &'static str,
+    access: &'static str,
     welcome: &'static str,
     menu: &'static str,
     sites: &'static str,
@@ -134,6 +158,8 @@ const DE: Texts = Texts {
     places: "Orte",
     electricity: "Strom",
     heat: "Wärme",
+    lights: "Licht",
+    access: "Zugang",
     welcome: "Hallo {{ user }}",
     menu: "Menü",
     sites: "Standorte",
@@ -153,6 +179,8 @@ const EN: Texts = Texts {
     places: "Places",
     electricity: "Electricity",
     heat: "Heat",
+    lights: "Lights",
+    access: "Access",
     welcome: "Hello {{ user }}",
     menu: "Menu",
     sites: "Sites",
@@ -170,6 +198,8 @@ const EN: Texts = Texts {
 const ELECTRICITY: &str = "electricity";
 /// Medien des Views `waerme`: Wärme und Brennstoffe
 const HEAT_MEDIA: [&str; 4] = ["heat", "gas", "oil", "wood"];
+/// Geräteklassen von Abdeckungen und Sensoren, die auf die Seite „Zugang“ gehören (Rollos nicht)
+const ACCESS_CLASSES: [&str; 5] = ["door", "garage", "garage_door", "gate", "opening"];
 /// Domains der Hinweise auf der Startseite (offene Türen, Tore, Schlösser, Abdeckungen)
 const ALERT_DOMAINS: [&str; 3] = ["lock", "cover", "binary_sensor"];
 
@@ -178,17 +208,27 @@ pub fn generate(input: &StrategyInput) -> Value {
     // Entwürfe (aus 0.4 `entwurf`) zeigt nur das Einrichtungs-Panel, wie in 0.4
     let is_draft = |s: &Site| s.extra.get("draft") == Some(&Value::Bool(true));
     if input.config.sites.iter().any(is_draft) {
+        let mut drafts = input.config.clone();
+        drafts.sites.retain(is_draft);
         let mut input = input.clone();
         input.config.sites.retain(|s| !is_draft(s));
-        return Gen::new(&input).dashboard();
+        let mut out = Gen::new(&input);
+        out.drafts = (resolve(&drafts, &input.registry).into_values())
+            .flat_map(|r| r.areas)
+            .collect();
+        return out.dashboard();
     }
     Gen::new(input).dashboard()
 }
 
 struct Gen<'a> {
     input: &'a StrategyInput,
+    /// Handy- bzw. PC-Version des gewählten Dashboards
+    profile: Profile,
     t: &'static Texts,
     resolved: BTreeMap<String, Resolved>,
+    /// Bereiche der Entwürfe: gehören nicht auf ein Dashboard mit ausgewählten Standorten
+    drafts: BTreeSet<String>,
     /// Entitäten der Gerätelisten (Regeln Plan 5.2), sortiert, mit ihrem Bereich
     listed: Vec<(&'a EntityEntry, Option<&'a str>)>,
 }
@@ -205,10 +245,23 @@ impl<'a> Gen<'a> {
             .language
             .as_deref()
             .is_some_and(|l| l.starts_with("en"));
+        // Gelöschtes Dashboard, das in HA noch steht: alles zeigen wie ohne Einstellungen
+        let dashboards = &input.config.dashboards;
+        let profile = match &input.dashboard {
+            Some(id) => dashboards.iter().find(|d| &d.id == id),
+            None => dashboards.first(),
+        }
+        .map(|d| match input.device {
+            Device::Phone => d.phone.clone(),
+            Device::Desktop => d.desktop.clone(),
+        })
+        .unwrap_or_default();
         Self {
             input,
+            profile,
             t: if english { &EN } else { &DE },
             resolved: resolve(&input.config, registry),
+            drafts: BTreeSet::new(),
             listed: sorted(shown, &general.domains)
                 .into_iter()
                 .map(|e| (e, registry.entity_area(e)))
@@ -216,115 +269,239 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn dashboard(&self) -> Value {
+    /// Der Teil der Energie, wenn es dafür einen View gibt
+    fn energy(&self, media: &[&str]) -> Option<&'a Energy> {
+        (self.input.energy.as_ref()).filter(|e| self.input.options.energy && has_medium(e, media))
+    }
+
+    fn site(&self, id: &str) -> Option<&'a Site> {
+        self.input.config.sites.iter().find(|s| s.id == id)
+    }
+
+    /// Zeigt dieses Dashboard den Standort? Ohne Auswahl alle.
+    fn shows(&self, site: &str) -> bool {
+        self.profile.sites.is_empty() || self.profile.sites.iter().any(|s| s == site)
+    }
+
+    /// Darf der Benutzer den Standort sehen? Seiten ohne Standort sind für alle.
+    fn allowed(&self, page: &str) -> bool {
+        let user = &self.input.user.id;
+        (self.site(page)).is_none_or(|s| s.users.is_empty() || s.users.contains(user))
+    }
+
+    /// Sieht der Benutzer eine davon (Karten oder Sektionen aus `visible_to`)?
+    fn any_visible(&self, items: &[Value]) -> bool {
+        let user = json!(self.input.user.id);
+        items.iter().any(|c| {
+            (c["visibility"][0]["users"].as_array()).is_none_or(|users| users.contains(&user))
+        })
+    }
+
+    /// Views, Name und Symbol einer Seite; None, wenn es dafür nichts zu zeigen gibt.
+    fn page(&self, id: &str) -> Option<(Vec<Value>, &'a str, &'a str)> {
         let t = self.t;
-        let mut views = vec![
-            self.start(),
-            view("orte", t.places, vec![section(self.site_cards())]),
-        ];
-        for site in &self.input.config.sites {
-            views.extend(self.site_views(site));
+        Some(match id {
+            "start" => (vec![self.start()], t.start, "mdi:home"),
+            "orte" => (
+                vec![view(id, t.places, vec![section(self.site_cards())])],
+                t.places,
+                "mdi:map-marker-multiple",
+            ),
+            "alle-lichter" => {
+                let lights = self.rooms(id, t.lights, &["light"], |_| true)?;
+                (vec![lights], t.lights, "mdi:lightbulb")
+            }
+            "alle-zugaenge" => {
+                let access = self.rooms(id, t.access, &ALERT_DOMAINS, |e| {
+                    domain(e) == "lock"
+                        || (e.device_class.as_deref()).is_some_and(|c| ACCESS_CLASSES.contains(&c))
+                })?;
+                (vec![access], t.access, "mdi:door-closed-lock")
+            }
+            "strom" => (
+                vec![self.electricity(self.energy(&[ELECTRICITY])?)],
+                t.electricity,
+                "mdi:flash",
+            ),
+            "waerme" => (
+                vec![self.heat(self.energy(&HEAT_MEDIA)?)],
+                t.heat,
+                "mdi:fire",
+            ),
+            _ => {
+                let site = self.site(id)?;
+                let name = if site.name.is_empty() {
+                    &site.id
+                } else {
+                    &site.name
+                };
+                (self.site_views(site), name, &site.icon)
+            }
+        })
+    }
+
+    fn dashboard(&self) -> Value {
+        let sites = || self.input.config.sites.iter().map(|s| s.id.as_str());
+        // Jede Seite einmal erzeugen: gewünschte, feste und alle Standorte
+        let mut built: BTreeMap<&str, _> = (self.profile.pages.iter().map(String::as_str))
+            .chain(["start", "orte", "strom", "waerme"])
+            .chain(sites())
+            .filter_map(|id| Some((id, self.page(id)?)))
+            .collect();
+        let mut pages: Vec<&str> = (self.profile.pages.iter().map(String::as_str))
+            .filter(|id| built.contains_key(id))
+            .collect();
+        // Ohne sichtbaren View bleibt das Dashboard in HA leer (hui-root stürzt ab)
+        if !pages.iter().any(|id| self.allowed(id)) {
+            pages.push("start");
         }
-        let mut routes = vec![
-            ("start", t.start, "mdi:home"),
-            ("orte", t.places, "mdi:map-marker-multiple"),
-        ];
-        if let Some(energy) = self
-            .input
-            .energy
-            .as_ref()
-            .filter(|_| self.input.options.energy)
-        {
-            if has_medium(energy, &[ELECTRICITY]) {
-                views.push(self.electricity(energy));
-                routes.push(("strom", t.electricity, "mdi:flash"));
-            }
-            if has_medium(energy, &HEAT_MEDIA) {
-                views.push(self.heat(energy));
-                routes.push(("waerme", t.heat, "mdi:fire"));
-            }
+        let routes: Vec<Value> = (pages.iter())
+            .filter(|id| self.allowed(id))
+            .map(|id| json!({"url": id, "label": built[id].1, "icon": built[id].2}))
+            .collect();
+        // Standorte stehen auch ohne Eintrag als Reiter da, hinter „Orte“
+        let at = (pages.iter().position(|p| *p == "orte")).map_or(pages.len(), |k| k + 1);
+        let tabs: Vec<&str> = sites()
+            .filter(|id| self.shows(id) && !pages.contains(id))
+            .collect();
+        pages.splice(at..at, tabs);
+        let mut views: Vec<Value> = (pages.iter())
+            .filter_map(|id| built.remove(id))
+            .flat_map(|(views, ..)| views)
+            .collect();
+        // Der Rest bleibt erreichbar (Verweise, Vorschau der Einrichtung), aber ohne Reiter
+        for mut view in built.into_values().flat_map(|(views, ..)| views) {
+            view["visible"] = json!(false);
+            views.push(view);
         }
-        if self.input.options.navbar {
-            // Routen relativ zum Dashboard: navbar-card ≥ 1.8 vergleicht sie mit dem Ende des Pfads
-            let mut routes: Vec<Value> = routes
-                .iter()
-                .map(|(url, label, icon)| json!({"url": url, "label": label, "icon": icon}))
-                .collect();
-            // Am Handy ist die Kopfleiste mit dem Menü-Knopf weg (header-card); am PC ist die Seitenleiste da
-            routes.push(
-                json!({"label": t.menu, "icon": "mdi:menu", "tap_action": {"action": "toggle-menu"},
-                               "hidden": "[[[ return navbar.isDesktop; ]]]"}),
-            );
-            // safe_area setzt die Klasse, auf die NAVBAR_STYLES den Abstand zum Home-Strich des iPhones stützt
-            let navbar = json!({"type": "custom:navbar-card", "routes": routes, "styles": NAVBAR_STYLES,
-                                "mobile": {"safe_area": true, "show_labels": true},
-                                "layout": {"auto_padding": {"mobile_px": 48}}});
-            for view in &mut views {
-                let mut cards = vec![navbar.clone()];
-                // Subviews behalten die Kopfleiste: dort sitzt der Zurück-Pfeil
-                if view["subview"] != json!(true) {
-                    cards.push(json!({"type": "custom:multisite-header-card"}));
-                    let site =
-                        (self.input.config.sites.iter()).any(|s| view["path"] == json!(s.id));
-                    if site {
-                        view["header"] = json!({"card": heading(view["title"].as_str().unwrap_or_default(), None, false)});
-                    }
-                }
-                view["sections"]
-                    .as_array_mut()
-                    .expect("jeder View hat Sektionen")
-                    .push(section(cards));
-            }
+        if self.input.options.navbar && self.profile.bar {
+            self.add_navbar(&mut views, routes);
         }
         json!({ "views": views })
     }
 
+    /// Hängt an jeden View die navbar-card. Routen relativ zum Dashboard: navbar-card ≥ 1.8 vergleicht sie mit dem
+    /// Ende des Pfads.
+    fn add_navbar(&self, views: &mut [Value], mut routes: Vec<Value>) {
+        // Am Handy ist die Kopfleiste mit dem Menü-Knopf weg (header-card); am PC ist die Seitenleiste da
+        routes.push(
+            json!({"label": self.t.menu, "icon": "mdi:dots-horizontal", "tap_action": {"action": "toggle-menu"},
+                   "hidden": "[[[ return navbar.isDesktop; ]]]"}),
+        );
+        // safe_area setzt die Klasse, auf die navbar-card den Abstand zum Home-Strich des iPhones stützt
+        let labels = self.profile.labels;
+        let navbar = json!({"type": "custom:navbar-card", "routes": routes, "styles": NAVBAR_STYLES,
+                            "mobile": {"mode": "floating", "safe_area": true, "show_labels": labels},
+                            "desktop": {"show_labels": labels},
+                            "layout": {"auto_padding": {"mobile_px": 64}}});
+        for view in views {
+            let mut cards = vec![navbar.clone()];
+            // Subviews behalten die Kopfleiste: dort sitzt der Zurück-Pfeil
+            if view["subview"] != json!(true) {
+                cards.push(json!({"type": "custom:multisite-header-card"}));
+                if self
+                    .site(view["path"].as_str().unwrap_or_default())
+                    .is_some()
+                {
+                    view["header"] = json!({"card": heading(view["title"].as_str().unwrap_or_default(), None, false)});
+                }
+            }
+            view["sections"]
+                .as_array_mut()
+                .expect("jeder View hat Sektionen")
+                .push(section(cards));
+        }
+    }
+
     fn start(&self) -> Value {
+        let blocks = &self.profile.start;
+        let sections = blocks.iter().flat_map(|b| self.start_block(b)).collect();
+        let mut start = view("start", self.t.start, sections);
+        if blocks.iter().any(|b| b == "greeting") {
+            start["header"] = json!({"card": {"type": "markdown", "text_only": true, "content": format!("## {}", self.t.welcome)}});
+        }
+        start
+    }
+
+    /// Sektionen eines Abschnitts der Startseite (`msp_sites::model::START_BLOCKS`)
+    fn start_block(&self, block: &str) -> Vec<Value> {
         let t = self.t;
         let general = &self.input.config.general;
-        let registry = &self.input.registry;
-        let mut sections = Vec::new();
-        if let Some(weather) = general.weather.as_deref().filter(|w| !w.is_empty()) {
-            sections.push(section(vec![
-                json!({"type": "weather-forecast", "entity": weather, "forecast_type": "daily"}),
-            ]));
-        }
-        let sites = self.site_cards();
-        if sites.is_empty() {
-            let text = if self.input.user.is_admin {
-                t.no_sites_admin
-            } else {
-                t.no_sites
-            };
-            sections.push(section(vec![json!({"type": "markdown", "content": text})]));
-        } else {
-            sections.push(titled(t.sites, sites));
-        }
-        let favorites: Vec<Value> = (self.listed.iter())
-            .filter(|(e, _)| e.labels.contains(&general.favorite_label))
-            .map(|(e, area)| visible_to(tile(e), &self.users_of(*area)))
-            .collect();
-        if !favorites.is_empty() {
-            sections.push(titled(t.favorites, favorites));
-        }
-        let alerts: Vec<Value> = sorted(
-            registry
-                .entities
-                .iter()
-                .filter(|e| shown(e, &general.hide_label)),
-            &ALERT_DOMAINS,
-        )
-        .into_iter()
-        .map(|e| {
-            let users = self.users_of(registry.entity_area(e));
-            let mut conditions = Vec::new();
-            if !users.is_empty() {
-                conditions.push(json!({"condition": "user", "users": users}));
+        // sonst stünde die Überschrift allein da
+        let one = |cards: Vec<Value>, title: &str| match self.any_visible(&cards) {
+            true => vec![titled(title, cards)],
+            false => Vec::new(),
+        };
+        match block {
+            "weather" => (general.weather.iter())
+                .filter(|w| !w.is_empty())
+                .map(|w| {
+                    section(vec![
+                        json!({"type": "weather-forecast", "entity": w, "forecast_type": "daily"}),
+                    ])
+                })
+                .collect(),
+            "sites" if self.input.config.sites.is_empty() => {
+                let text = if self.input.user.is_admin {
+                    t.no_sites_admin
+                } else {
+                    t.no_sites
+                };
+                vec![section(vec![json!({"type": "markdown", "content": text})])]
             }
-            conditions.push(alert_condition(domain(e)));
-            json!({"entity": e.entity_id, "conditions": conditions})
-        })
-        .collect();
+            "sites" => one(self.site_cards(), t.sites),
+            "favorites" => {
+                let favorites = (self.listed.iter())
+                    .filter(|(e, area)| {
+                        e.labels.contains(&general.favorite_label) && self.in_scope(*area)
+                    })
+                    .map(|(e, area)| visible_to(tile(e), &self.users_of(*area)));
+                one(favorites.collect(), t.favorites)
+            }
+            "alerts" => self.alerts(),
+            "electricity" => (self.energy(&[ELECTRICITY]).iter())
+                .map(|_| {
+                    section(vec![
+                        json!({"type": "custom:multisite-energy-flow-card", "medium": ELECTRICITY}),
+                    ])
+                })
+                .collect(),
+            "heat" => (self.energy(&HEAT_MEDIA).iter())
+                .flat_map(|e| heating_sections(e))
+                .collect(),
+            "plans" => {
+                let plans = (self.input.plans.iter()).filter(|p| {
+                    drawable(p)
+                        && (p.site.as_deref())
+                            .is_some_and(|s| self.site(s).is_some() && self.shows(s))
+                });
+                let cards = plans.map(|p| {
+                    let users = p.site.as_deref().and_then(|s| self.site(s));
+                    visible_to(plan_card(p), users.map_or(&[], |s| &s.users))
+                });
+                one(cards.collect(), t.plan)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn alerts(&self) -> Vec<Value> {
+        let t = self.t;
+        let registry = &self.input.registry;
+        let alerts: Vec<Value> = self
+            .of_domains(&ALERT_DOMAINS)
+            .into_iter()
+            .filter(|e| self.in_scope(registry.entity_area(e)))
+            .map(|e| {
+                let users = self.users_of(registry.entity_area(e));
+                let mut conditions = Vec::new();
+                if !users.is_empty() {
+                    conditions.push(json!({"condition": "user", "users": users}));
+                }
+                conditions.push(alert_condition(domain(e)));
+                json!({"entity": e.entity_id, "conditions": conditions})
+            })
+            .collect();
         let mut hints = Vec::new();
         if !alerts.is_empty() {
             hints.push(
@@ -338,16 +515,54 @@ impl<'a> Gen<'a> {
             hints.push(json!({"type": "repairs", "hide_empty": true,
                               "tap_action": {"action": "navigate", "navigation_path": "/config/repairs?historyBack=1"}}));
         }
-        if !hints.is_empty() {
-            sections.push(section(hints));
+        if hints.is_empty() {
+            return Vec::new();
         }
-        let mut start = view("start", t.start, sections);
-        start["header"] = json!({"card": {"type": "markdown", "text_only": true, "content": format!("## {}", t.welcome)}});
-        start
+        vec![section(hints)]
+    }
+
+    /// Angezeigte Entitäten dieser Domains, sortiert
+    fn of_domains(&self, domains: &[&str]) -> Vec<&'a EntityEntry> {
+        let hide = &self.input.config.general.hide_label;
+        sorted(
+            (self.input.registry.entities.iter()).filter(|e| shown(e, hide)),
+            domains,
+        )
+    }
+
+    /// View über alle Standorte des Dashboards: je Standort eine Sektion, darin je Raum die passenden Geräte.
+    fn rooms(
+        &self,
+        path: &str,
+        title: &str,
+        domains: &[&str],
+        fits: impl Fn(&EntityEntry) -> bool,
+    ) -> Option<Value> {
+        let registry = &self.input.registry;
+        let entities: Vec<(&EntityEntry, Option<&str>)> = (self.of_domains(domains).into_iter())
+            .filter(|e| fits(e))
+            .map(|e| (e, registry.entity_area(e)))
+            .collect();
+        let sections: Vec<Value> = (self.input.config.sites.iter())
+            .filter(|s| self.shows(&s.id))
+            .filter_map(|s| {
+                let mut cards: Vec<Value> = (self.resolved.get(&s.id)?.areas.iter())
+                    .flat_map(|a| self.area_cards(&entities, a, true))
+                    .collect();
+                if cards.is_empty() {
+                    return None;
+                }
+                cards.insert(0, heading(&s.name, Some(&s.icon), false));
+                Some(visible_to(section(cards), &s.users))
+            })
+            .collect();
+        self.any_visible(&sections)
+            .then(|| view(path, title, sections))
     }
 
     fn site_cards(&self) -> Vec<Value> {
         (self.input.config.sites.iter())
+            .filter(|s| self.shows(&s.id))
             .map(|s| {
                 visible_to(
                     json!({"type": "custom:multisite-site-card", "site": s.id, "view": s.id}),
@@ -363,11 +578,7 @@ impl<'a> Gen<'a> {
         let r = self.resolved.get(&site.id).cloned().unwrap_or_default();
         // je Plan die Etage, in deren Subview er kommt (nur Modus floors und eine Etage des Standorts)
         let plans: Vec<(&Plan, Option<&String>)> = (self.input.plans.iter())
-            .filter(|p| {
-                p.site.as_ref() == Some(&site.id)
-                    && p.image.is_some()
-                    && p.extra.get("draft") != Some(&Value::Bool(true))
-            })
+            .filter(|p| p.site.as_ref() == Some(&site.id) && drawable(p))
             .map(|p| {
                 let floor = (p.floor.as_ref())
                     .filter(|f| site.mode == SiteMode::Floors && r.floors.contains(f));
@@ -403,7 +614,7 @@ impl<'a> Gen<'a> {
                 let mut outside: Vec<Value> = r
                     .extra_areas
                     .iter()
-                    .flat_map(|a| self.area_cards(a, true))
+                    .flat_map(|a| self.area_cards(&self.listed, a, true))
                     .collect();
                 if !outside.is_empty() {
                     outside.insert(0, heading(&site.areas_title, None, false));
@@ -455,16 +666,19 @@ impl<'a> Gen<'a> {
     ) -> Option<Value> {
         let cards: Vec<Value> = (plans.iter())
             .filter(|(_, f)| *f == floor)
-            .map(|(p, _)| json!({"type": "custom:multisite-plan-card", "plan": p.id}))
+            .map(|(p, _)| plan_card(p))
             .collect();
         (!cards.is_empty()).then(|| titled(self.t.plan, cards))
     }
 
-    /// Überschrift (Bereichsname) und Tiles eines Bereichs; leer, wenn er keine Geräte hat.
-    fn area_cards(&self, area_id: &str, subtitle: bool) -> Vec<Value> {
-        let tiles: Vec<Value> = self
-            .listed
-            .iter()
+    /// Überschrift (Bereichsname) und Tiles eines Bereichs; leer, wenn er keine dieser Entitäten hat.
+    fn area_cards(
+        &self,
+        entities: &[(&EntityEntry, Option<&str>)],
+        area_id: &str,
+        subtitle: bool,
+    ) -> Vec<Value> {
+        let tiles: Vec<Value> = (entities.iter())
             .filter(|(_, a)| *a == Some(area_id))
             .map(|(e, _)| tile(e))
             .collect();
@@ -488,8 +702,22 @@ impl<'a> Gen<'a> {
     }
 
     fn area_section(&self, area_id: &str) -> Option<Value> {
-        let cards = self.area_cards(area_id, false);
+        let cards = self.area_cards(&self.listed, area_id, false);
         (!cards.is_empty()).then(|| section(cards))
+    }
+
+    /// Gehört der Bereich zu einem Standort dieses Dashboards (oder zu gar keinem)?
+    fn in_scope(&self, area: Option<&str>) -> bool {
+        let Some(area) = area else { return true };
+        let mut sites = (self.input.config.sites.iter())
+            .filter(|s| {
+                (self.resolved.get(&s.id)).is_some_and(|r| r.areas.iter().any(|a| a == area))
+            })
+            .peekable();
+        if sites.peek().is_none() {
+            return self.profile.sites.is_empty() || !self.drafts.contains(area);
+        }
+        sites.any(|s| self.shows(&s.id))
     }
 
     /// Benutzer, die einen Bereich sehen dürfen; leer = alle (Bereich ohne Standort oder in einem
@@ -528,13 +756,7 @@ impl<'a> Gen<'a> {
     }
 
     fn heat(&self, energy: &Energy) -> Value {
-        let mut sections: Vec<Value> = (energy.heating_systems.iter())
-            .map(|h| {
-                section(vec![
-                    json!({"type": "custom:multisite-heating-card", "system": h.id}),
-                ])
-            })
-            .collect();
+        let mut sections = heating_sections(energy);
         let balances = HEAT_MEDIA
             .iter()
             .filter(|m| has_medium(energy, &[m]))
@@ -565,6 +787,26 @@ impl<'a> Gen<'a> {
         }
         sections
     }
+}
+
+/// Je Heizanlage eine Sektion mit ihrer Karte
+fn heating_sections(energy: &Energy) -> Vec<Value> {
+    (energy.heating_systems.iter())
+        .map(|h| {
+            section(vec![
+                json!({"type": "custom:multisite-heating-card", "system": h.id}),
+            ])
+        })
+        .collect()
+}
+
+/// Lageplan mit Bild und kein Entwurf
+fn drawable(plan: &Plan) -> bool {
+    plan.image.is_some() && plan.extra.get("draft") != Some(&Value::Bool(true))
+}
+
+fn plan_card(plan: &Plan) -> Value {
+    json!({"type": "custom:multisite-plan-card", "plan": plan.id})
 }
 
 /// Ausschlussregeln der Gerätelisten: versteckt, deaktiviert, config/diagnostic, Label `hide_label` an der Entität.

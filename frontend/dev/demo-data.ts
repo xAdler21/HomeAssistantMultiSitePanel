@@ -243,6 +243,7 @@ const site = (s: Partial<Site> & Pick<Site, "id" | "name">): Site => ({
 });
 
 export const sites: SitesConfig = {
+  dashboards: [], // der Kern ergänzt das erste
   sites: [
     site({ id: "lindenstrasse_4", name: "Lindenstraße 4", icon: "mdi:office-building", floors: ["werkstatt", "buero", "halle"], areas: ["hof"], energy_node: "zaehler" }),
     site({ id: "lindenstrasse_4a", name: "Lindenstraße 4a", floors: ["eg", "og", "keller"], areas: ["garten"], energy_node: "haus_4a" }),

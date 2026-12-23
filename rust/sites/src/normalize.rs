@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use msp_common::Issue;
 
-use crate::model::{SiteMode, SitesConfig, default_areas_title, default_domains, default_icon};
+use crate::model::{
+    Dashboard, PAGES, START_BLOCKS, SiteMode, SitesConfig, default_areas_title, default_domains,
+    default_icon, default_pages,
+};
 
 /// Normalisiert die Konfiguration. Hinweise der Stufe `error` verhindern das Speichern.
 pub fn normalize(mut config: SitesConfig) -> (SitesConfig, Vec<Issue>) {
@@ -105,7 +108,56 @@ pub fn normalize(mut config: SitesConfig) -> (SitesConfig, Vec<Issue>) {
         let msg = "Keine Domains angegeben: es gelten die Standard-Domains";
         issues.push(Issue::warning("default_domains", "general.domains", msg));
     }
+    dashboards(&mut config.dashboards, &ids, &mut issues);
     (config, issues)
+}
+
+/// Dashboards prüfen; gibt es keins, kommt das Standard-Dashboard „Zuhause“ dazu.
+fn dashboards(list: &mut Vec<Dashboard>, sites: &HashSet<String>, issues: &mut Vec<Issue>) {
+    if list.is_empty() {
+        list.push(Dashboard::default());
+    }
+    let mut ids = HashSet::new();
+    for (i, d) in list.iter_mut().enumerate() {
+        let p = format!("dashboards[{i}]");
+        trim(&mut d.id);
+        trim(&mut d.name);
+        trim(&mut d.icon);
+        if !is_id(&d.id) {
+            let msg = format!("ID „{}“: nur a–z, 0–9 und _ erlaubt", d.id);
+            issues.push(Issue::error("invalid_id", format!("{p}.id"), msg));
+        } else if !ids.insert(d.id.clone()) {
+            let msg = format!("ID „{}“ ist doppelt", d.id);
+            issues.push(Issue::error("duplicate_id", format!("{p}.id"), msg));
+        }
+        if d.name.is_empty() {
+            let msg = "Das Dashboard braucht einen Namen";
+            issues.push(Issue::error("missing_name", format!("{p}.name"), msg));
+        }
+        if d.icon.is_empty() {
+            d.icon = default_icon();
+        }
+        for (device, profile) in [("phone", &mut d.phone), ("desktop", &mut d.desktop)] {
+            unique(&mut profile.pages);
+            unique(&mut profile.sites);
+            unique(&mut profile.start);
+            if profile.pages.is_empty() {
+                profile.pages = default_pages();
+            }
+            let mut check = |key: &str, list: &[String], known: &dyn Fn(&str) -> bool| {
+                for entry in list.iter().filter(|e| !known(e)) {
+                    let msg = format!("„{entry}“ gibt es nicht (mehr)");
+                    let path = format!("{p}.{device}.{key}");
+                    issues.push(Issue::warning("unknown_entry", path, msg));
+                }
+            };
+            check("pages", &profile.pages, &|e| {
+                PAGES.contains(&e) || sites.contains(e)
+            });
+            check("sites", &profile.sites, &|e| sites.contains(e));
+            check("start", &profile.start, &|e| START_BLOCKS.contains(&e));
+        }
+    }
 }
 
 /// Pfade der festen Views der Dashboard-Strategie; ein Standort mit dieser ID kollidierte mit ihnen.
@@ -305,6 +357,51 @@ mod tests {
         let (c, issues) = run(json!({"general": {"domains": [" light "]}}));
         assert!(issues.is_empty());
         assert_eq!(c.general.domains, ["light"]);
+    }
+
+    #[test]
+    fn dashboards_checked() {
+        // ohne Dashboards: das Standard-Dashboard, beide Geräte mit den Standardseiten
+        let (c, issues) = run(json!({}));
+        assert!(issues.is_empty());
+        assert_eq!(c.dashboards, [Dashboard::default()]);
+        assert_eq!(
+            c.dashboards[0].phone.pages,
+            ["start", "orte", "strom", "waerme"]
+        );
+
+        let (c, issues) = run(json!({
+            "sites": [{"id": "haus", "name": "Haus"}],
+            "dashboards": [
+                {"id": " a ", "name": "A", "icon": "", "foo": 1,
+                 "phone": {"pages": ["haus", " haus", "weg"], "sites": ["weg"], "start": []},
+                 "desktop": {"pages": [], "start": ["quatsch"], "bar": false}},
+                {"id": "a", "name": ""}, {"id": "B-1", "name": "B"}
+            ]
+        }));
+        let a = &c.dashboards[0];
+        assert_eq!((a.id.as_str(), a.icon.as_str()), ("a", "mdi:home"));
+        assert_eq!(a.extra["foo"], json!(1));
+        // Unbekanntes bleibt stehen: ein gelöschter Standort macht aus „nur dieser“ nicht „alle“
+        assert_eq!(a.phone.pages, ["haus", "weg"]);
+        assert_eq!(a.phone.sites, ["weg"]);
+        assert!(a.phone.start.is_empty() && a.phone.bar && !a.desktop.bar);
+        assert_eq!(a.desktop.pages, default_pages());
+        assert_eq!(
+            codes(&issues),
+            [
+                ("unknown_entry", "dashboards[0].phone.pages", Level::Warning),
+                ("unknown_entry", "dashboards[0].phone.sites", Level::Warning),
+                (
+                    "unknown_entry",
+                    "dashboards[0].desktop.start",
+                    Level::Warning
+                ),
+                ("duplicate_id", "dashboards[1].id", Level::Error),
+                ("missing_name", "dashboards[1].name", Level::Error),
+                ("invalid_id", "dashboards[2].id", Level::Error),
+            ]
+        );
     }
 
     #[test]

@@ -117,6 +117,7 @@ pub fn migrate_v04(old: Value, registry: &Registry) -> MigrateResult {
     let (sites, more) = normalize(SitesConfig {
         sites,
         general,
+        dashboards: Vec::new(),
         extra: Map::new(),
     });
     issues.extend(more);
