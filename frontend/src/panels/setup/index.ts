@@ -5,12 +5,12 @@ import { loadCore } from "../../shared/core.ts";
 import type { HaDashboard } from "../../shared/ha-dashboards.ts";
 import type { ConfigPayload, Device, HomeAssistant, Issue, SitesConfig } from "../../shared/types.ts";
 import { apiError, saveSites, subscribeConfig, subscribeLabels } from "../../shared/ws.ts";
-import { assignState, renderAssign } from "./assign.ts";
+import { assignPhone, assignState, renderAssign } from "./assign.ts";
 import { currentDashboard, loadLinks, renderDashboards, syncAfterSave } from "./dashboards.ts";
 import { diagnoseState, loadDiagnose, renderDiagnose } from "./diagnose.ts";
 import { energySection } from "./energy/index.ts";
-import { iconButton, messages } from "./form.ts";
-import { enterGeneral, renderGeneral } from "./general.ts";
+import { iconButton, loadDomainNames, messages } from "./form.ts";
+import { renderGeneral } from "./general.ts";
 import {
   history, issuesByField, placed, readDraft, record, redo as redoStep, registryFromHass, replace, same, siteIndex, undo as undoStep, writeDraft,
   type History, type Label, type StoredDraft,
@@ -77,11 +77,11 @@ export interface SectionModule {
 }
 
 const SECTIONS = {
-  general: { icon: "mdi:tune-variant", render: renderGeneral, enter: enterGeneral, phone: () => "start" },
+  general: { icon: "mdi:tune-variant", render: renderGeneral, enter: (p) => loadDomainNames(p.hass), phone: () => "start" },
   // Die PC-Version zeigt die Vorschau im Handy-Rahmen nicht
   dashboards: { icon: "mdi:view-dashboard-outline", render: renderDashboards, enter: (p) => void loadLinks(p), phone: (p) => (p.device === "phone" ? currentDashboard(p).phone.pages[0] : undefined) },
   sites: { icon: "mdi:home-group", render: renderSites, preview: (p) => (p.draft.sites.length ? renderPreview(p) : nothing), phone: (p) => p.draft.sites[Math.min(p.site, p.draft.sites.length - 1)]?.id ?? "start" },
-  assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign, phone: () => "orte" },
+  assign: { icon: "mdi:map-marker-plus-outline", render: renderAssign, enter: (p) => loadDomainNames(p.hass), phone: assignPhone },
   energy: energySection,
   heating: heatingSection,
   plans: plansSection,
@@ -153,6 +153,7 @@ export class SetupPanel extends LitElement {
   transfer = transferState();
   /** Anleitung auf der Seite „Standorte“ aufgeklappt */
   guide?: boolean;
+  assignGuide?: boolean;
   private byField = new Map<string, Issue[]>();
   private generation = 0;
   private started = false;
@@ -273,8 +274,8 @@ export class SetupPanel extends LitElement {
     if (!this.hist || !old) {
       this.hist = history(config);
       const found = readDraft(localStorage, this.userId);
-      // Entwürfe vor 1.1 kennen keine Dashboards
-      const fill = (c: SitesConfig): SitesConfig => ({ ...c, dashboards: c.dashboards ?? config.dashboards });
+      // Entwürfe vor 1.1 kennen keine Dashboards, vor 1.2 keine Knöpfe der Startseite
+      const fill = (c: SitesConfig): SitesConfig => ({ ...c, general: { ...config.general, ...c.general }, dashboards: c.dashboards ?? config.dashboards });
       const stored = found && { ...found, draft: fill(found.draft), base: fill(found.base) };
       if (stored && !same(stored.draft, config)) this.restore = stored;
     } else if (same(this.hist.present, old)) {

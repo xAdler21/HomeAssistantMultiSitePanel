@@ -8,7 +8,7 @@ Ergänzt Plan Abschnitt 7 und den Vertrag in [architektur.md](architektur.md) 2.
 alle Standorte. Kanten zeigen in Versorgungsrichtung (vom Netz weg). Knoten haben `medium`
 (electricity, heat, gas, oil, wood, water), `kind` (grid, pv, battery, meter, distribution, building,
 consumer, generator, boiler, heating_circuit, dhw, fuel_store, group), `measurement` (full, partial, estimated,
-none, planned; Standard none), `sensors`, optional `site`, `floor`, `note`, `position` und `review`.
+none, planned; Standard none), `sensors`, optional `site`, `floor`, `note`, `position`, `review` und `hidden`.
 Unbekannte Schlüssel bleiben auf jeder Ebene erhalten.
 
 Eine **Gruppe** (`kind: group`) fasst Knoten zusammen, die gemeinsam versorgt werden. Ihre Mitglieder sind die Ziele
@@ -16,6 +16,11 @@ ihrer Kanten; ein Knoten gehört zur ersten Gruppe mit einer Kante zu ihm, Grupp
 eigene Messung ist sie in Fluss und Bilanz durchlässig: Für den Rest des Zählers darüber zählen ihre Mitglieder
 einzeln, im Bild zeigt sie deren Summe. Mit eigener Messung verhält sie sich wie ein Zähler. Hat ein Mitglied
 zusätzlich eine eigene Leitung, zählt es dort und nicht über die Gruppe.
+
+**Ausgeblendet** (`hidden: true`): eingerichtet, aber nicht zur Anzeige. Fluss, Layout und Bilanz rechnen ohne den
+Knoten (`EnergyConfig::visible`): Seine Kinder hängen an seiner Versorgung und erben seinen `site`, sein Verbrauch wird
+dort „nicht erfasst“. Die Einrichtung blendet mit einem Rahmen alle seine Mitglieder aus; ist nur der Rahmen selbst
+`hidden`, bleiben sie und hängen an seiner Versorgung. Prüfung und Whiteboard behalten ihn, dort ist er ausgegraut.
 
 ## Prüfung (`energy_normalize`)
 
@@ -116,6 +121,7 @@ speichern nichts. `media` ist die Liste der Medien des Reiters.
 - `untracked` = Netto Eltern − Summe Netto der Kinder, nur wenn alle Kinder einen Wert haben und
   |Rest| > max(1 % des Netto der Eltern, 0,05 kWh) (`REST_MIN_KWH`), sonst null (bei `complete: true`
   heißt null also „kein nennenswerter Rest“). Kinder mit mehreren Eltern gelten als ohne Wert.
+- Bei Kessel und Erzeuger ist der Ausgangswert für `untracked` das Erzeugte (`out`): Das geben sie an ihre Kinder weiter.
 - `complete` = alle Kinder haben einen Wert (ohne Kinder: true).
 - `change_pct` = Änderung von `in` gegenüber `previous_in` in %, nur wenn der Vorzeitraum ≠ 0 ist.
 - `total` = Summe von `in`/`out` der obersten Knoten mit Wert im sichtbaren Teilgraph (darunterliegende
@@ -131,13 +137,19 @@ Vorlagen: `{"name": {de, en}, "values": [..], "circuit_values": [..], "free_valu
 und frei benannte Werte. Anlagenwerte: `boiler.burner`, `boiler.modulation`, `boiler.flow_temp`,
 `boiler.flow_temp_set`, `boiler.return_temp`, `boiler.pump`, `dhw.temp`, `dhw.temp_set`,
 `dhw.charge_pump`, `outdoor.temp`. Heizkreis (`circuits[].mapping`): `flow_temp`, `flow_temp_set`, `pump`,
-`mode`, `room_temp`.
+`mode`, `room_temp`. Nur `ems_esp`: `boiler.pump_mod`, `boiler.pressure`, `boiler.exhaust_temp`, `boiler.status`,
+`boiler.enabled`, `dhw.circulation`, `dhw.once`, `dhw.enabled`, am Heizkreis `valve` und `room_temp_set`, dazu der zweite
+Wärmeerzeuger `source.flow_temp`, `source.return_temp`, `source.pump`, `source.pump_mod`, `source.buffer_top`,
+`source.buffer_center`, `source.buffer_bottom`, `source.flue_temp`, `source.enabled` (Name in `source_name`).
 
 EMS-ESP benennt Entitäten `<präfix>_<gerät>[_<tag>]_<wert>` (Quelle: emsesp/EMS-ESP32
 `src/core/mqtt.cpp`, `docs/dump_entities.csv`):
 
 - Präfix leer (eine Instanz) oder der MQTT-Basisname, Standard `ems-esp` (in HA `ems_esp`).
 - Gerät `boiler`, `thermostat`, `mixer`; Tag `hc1`… für Heizkreise, `dhw` für Warmwasser.
+- Eigenes Warmwassermodul: Gerät `water` mit Tag `dhw` (bis 3.6 `mixer_wwc1_…`); es gewinnt gegen die Werte des Kessels.
+- AWE-Modul (AM200, zum Beispiel wassergeführter Kachelofen): Gerät `heatsource`, Tag `ahs1`. Es misst Temperaturen,
+  Pumpe und Puffer, aber keine Wärmemenge; in der Bilanz taucht der Ofen darum nur mit einem eigenen Wärmezähler auf.
 - Wert als Kurzname (`curflowtemp`, Standard) oder langer Name (`current_flow_temperature`, Format „v3.4“).
 - Warmwasser: Format „3.6“ `ww…` ohne Tag (`boiler_wwcurtemp`), sonst `boiler_dhw_…`.
 
@@ -145,4 +157,9 @@ Festlegungen für `ems_suggest`: Ausgewertet wird nur die Entitäts-ID (`name`, 
 Präfix entsteht eine Anlage, je `hcN` ein Heizkreis `HKN`. Ein Kandidat muss die Domain und, falls beide
 bekannt sind, die Einheit erfüllen (`°C` = `C`). Bei mehreren gewinnt das frühere Muster der Liste, dann die
 kleinere Entitäts-ID. `score` = gefundene / erwartete Werte (Anlagenwerte + Heizkreiswerte × gefundene
-Heizkreise); Anlagen absteigend nach `score`. Von HA angehängte Zähler (`_2`) werden nicht erkannt.
+Heizkreise), fehlende `source.*` zählen nicht; Anlagen absteigend nach `score`. Von HA angehängte Zähler (`_2`) werden nicht erkannt.
+
+**Karte** (`multisite-heating-card`): Kessel und zweiter Wärmeerzeuger oben, darunter an den Rohren die Heizkreise und
+das Warmwasser. „Alle Werte“ listet jede Entität der Geräte am Gateway, von dem die meisten zugeordneten Werte kommen.
+Schalten geht nur entsperrt (Schloss im Kopf, nach 5 Minuten oder beim Verlassen wieder zu); gesperrt öffnen nur reine
+Messwerte „Weitere Infos“. Das ist eine Sperre der Oberfläche, kein Rechtesystem.

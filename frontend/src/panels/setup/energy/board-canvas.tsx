@@ -23,6 +23,8 @@ export interface BoardNode {
   color: string;
   /** ohne Messung oder geplant: gestrichelt */
   open: boolean;
+  /** nicht in den Dashboards: ausgegraut */
+  hidden: boolean;
   level?: "error" | "warning";
 }
 
@@ -30,7 +32,7 @@ export interface BoardView {
   /** wechselt mit dem Reiter: neue Ansicht, passend gezoomt */
   session: string;
   nodes: BoardNode[];
-  edges: { from: string; to: string; color: string }[];
+  edges: { from: string; to: string; color: string; hidden: boolean }[];
   selected: string[];
   removeLabel: string;
   /** `done`: losgelassen */
@@ -43,7 +45,7 @@ export interface BoardView {
 }
 
 type Item = Node<BoardNode>;
-type Wire = Edge<{ color: string; label: string; remove(): void }>;
+type Wire = Edge<{ color: string; hidden: boolean; label: string; remove(): void }>;
 interface Api {
   toFlow?: (p: XYPosition) => XYPosition;
 }
@@ -53,13 +55,14 @@ const tint = (color: string) => ({ "--c": color }) as CSSProperties;
 
 function Box({ data: d, selected }: NodeProps<Item>) {
   return (
-    <div className={cx("box", d.open && "open", d.level, selected && "sel")} style={tint(d.color)} title={d.name}>
+    <div className={cx("box", d.open && "open", d.hidden && "off", d.level, selected && "sel")} style={tint(d.color)} title={d.name}>
       <Handle type="target" position={Position.Left} />
       <span className="icon">{createElement("ha-icon", { icon: d.icon })}</span>
       <span className="text">
         <span className="name">{d.name}</span>
         <span className="caption">{d.caption}</span>
       </span>
+      {d.hidden && createElement("ha-icon", { icon: "mdi:eye-off-outline", class: "eye" })}
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -67,10 +70,11 @@ function Box({ data: d, selected }: NodeProps<Item>) {
 
 function Frame({ data: d, selected }: NodeProps<Item>) {
   return (
-    <div className={cx("frame", d.level, selected && "sel")} style={tint(d.color)} title={d.name}>
+    <div className={cx("frame", d.hidden && "off", d.level, selected && "sel")} style={tint(d.color)} title={d.name}>
       <Handle type="target" position={Position.Left} />
       <span className="name">{d.name}</span>
       <span className="caption">{d.caption}</span>
+      {d.hidden && createElement("ha-icon", { icon: "mdi:eye-off-outline", class: "eye" })}
     </div>
   );
 }
@@ -80,7 +84,7 @@ function WireEdge(props: EdgeProps<Wire>) {
   const { data } = props;
   return (
     <g style={tint(data?.color ?? "currentColor")}>
-      <BaseEdge id={props.id} path={path} interactionWidth={32} className={cx("wire", props.selected && "sel")} />
+      <BaseEdge id={props.id} path={path} interactionWidth={32} className={cx("wire", data?.hidden && "off", props.selected && "sel")} />
       {props.selected && data ? (
         <g className="cut nopan" role="button" aria-label={data.label} transform={`translate(${x} ${y})`} onClick={data.remove}>
           <title>{data.label}</title>
@@ -151,7 +155,7 @@ function Canvas(p: BoardView & { api: Api }) {
     const id = `${e.from}>${e.to}`;
     return {
       id, type: "wire", source: e.from, target: e.to, zIndex: 1, selected: id === wire,
-      data: { color: e.color, label: p.removeLabel, remove: () => (setWire(""), p.onDelete([], [e])) },
+      data: { color: e.color, hidden: e.hidden, label: p.removeLabel, remove: () => (setWire(""), p.onDelete([], [e])) },
     };
   });
 

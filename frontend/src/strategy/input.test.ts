@@ -32,7 +32,7 @@ const payload = {
   },
   energy: { nodes: [], edges: [], heating_systems: [] },
   plans: [],
-  version: "1.1.0",
+  version: "1.2.0",
 } as unknown as ConfigPayload;
 
 test("Registry-Schnappschuss im Format des Kerns", () => {
@@ -76,6 +76,7 @@ test("Wetterkarte nur, wenn es die Entität gibt", () => {
   const weather = (id: string) => strategyInput(sites(id), hass, { navbar: false, energy: true }).config.general.weather;
   assert.equal(weather("weather.fehlt"), null);
   assert.equal(weather("light.lampe"), "light.lampe");
+  assert.equal(strategyInput({ ...payload, sites: { ...payload.sites, general: { ...payload.sites.general, outdoor_temperature: "sensor.fehlt" } } }, hass, { navbar: false, energy: true }).config.general.outdoor_temperature, null);
 });
 
 test("navbar-card als Ressource, Fehler-Dashboard", () => {

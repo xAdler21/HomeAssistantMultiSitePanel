@@ -45,6 +45,7 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
 | `sites_check(config)` (nur WASM) | `SitesConfig` | `{"config": SitesConfig, "issues": [Issue]}`: wie `sites_normalize`, dazu die Warnungen (`duplicate_floor`, `floors_ignored`, `icon_prefix`, `default_domains`); bei Fehlern derselbe Fehler wie `sites_normalize` (Fehler und Warnungen in `issues`) |
 | `sites_resolve(config, registry)` | `SitesConfig`, `Registry` | `{site_id: {"floors": [floor_id], "areas": [area_id], "extra_areas": [area_id]}}`; `extra_areas` = Bereiche aus `areas`, die nicht schon über eine eigene Etage dazugehören |
 | `sites_diagnose(config, registry)` | dito | `[Issue]` (leere Standorte, unbekannte Etagen/Bereiche, doppelte Zuordnung) |
+| `assign_suggest(config, registry, own)` (nur WASM) | dazu `[entity_id]`, die einen eigenen Bereich haben dürfen | `[{"device": id\|null, "entity": id\|null, "area": area_id, "also": [area_id]}]`: Räume für Geräte und Entitäten ohne Raum, nach dem Namen; `also` passt genauso gut |
 | `plans_normalize(config)` | `PlansConfig` | `PlansConfig` (normalisiert) oder Fehler mit Issues |
 | `plans_diagnose(config, sites)` | `PlansConfig`, `SitesConfig` | `[Issue]` der Lagepläne (Fehler und Warnungen) |
 | `strategy_generate(input)` | `StrategyInput` | Lovelace-Dashboard-Konfiguration (JSON) |
@@ -71,7 +72,8 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
     "weather": null, "outdoor_temperature": null,
     "hide_label": "ausblenden", "favorite_label": "favorit",
     "domains": ["light","switch","cover","climate","fan","lock","valve","media_player","scene","script","button","input_boolean"],
-    
+    "panic": ["lights_on"],        // dazu sirens_on, covers_open, locks_lock, script.…
+    "all_off": ["lights_off"]      // dazu switches_off, fans_off, media_off, sirens_off, script.…
   },
   // mindestens eines (sonst ergänzt sites_normalize „zuhause“); das erste gilt für Dashboards ohne `strategy.dashboard`
   "dashboards": [{
@@ -79,7 +81,7 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
     "phone": {                     // Handy-Version; "desktop" (PC) genauso
       "pages": ["start", "orte", "strom", "waerme"],   // dazu alle-lichter, alle-zugaenge und Standort-IDs
       "sites": [],                 // leer = alle; Unbekanntes bleibt stehen (Warnung unknown_entry)
-      "start": ["greeting", "weather", "sites", "favorites", "alerts"],   // dazu electricity, heat, plans
+      "start": ["greeting", "weather", "sites", "favorites", "alerts"],   // dazu electricity, heat, plans, outdoor, panic, all_off
       "bar": true, "labels": false
     },
     "desktop": {}
@@ -93,7 +95,8 @@ Engine-Klasse). Alle Argumente und Rückgaben sind JSON-Strings, außer Zeiten (
                 "name": "Anzeigename"|null,
                 "device_class": "door"}],            // optional, nur StrategyInput (Seite „Zugang“)
   "devices":  [{"id": "d1", "area_id": "a1"|null, "via_device_id": null, "parent_device_id": null, "name": "…"}],
-  "areas":    [{"area_id": "a1", "name": "Küche", "floor_id": "f1"|null, "labels": [], "icon": null}],
+  "areas":    [{"area_id": "a1", "name": "Küche", "floor_id": "f1"|null, "labels": [], "icon": null,
+                "temperature_entity_id": null, "humidity_entity_id": null}],   // beide optional
   "floors":   [{"floor_id": "f1", "name": "EG", "level": 0, "icon": null}],
   "labels":   [{"label_id": "favorit", "name": "Favorit"}],
   "users":    [{"id": "…", "name": "…"|null}]   // optional, aktive echte Benutzer; nur migrate_v04

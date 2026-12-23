@@ -8,6 +8,7 @@ import { apiError } from "../shared/ws.ts";
 import type * as Core from "../wasm/pkg/msp_wasm.js";
 import { fetchConfig, resolveSites, watchConfig } from "./config.ts";
 import { cardView, floorSummary, navigate, powerText, siteSummary, stubFor, viewPath, type Hass } from "./model.ts";
+import "./action.ts";
 import type { CardConfig } from "./shell.ts";
 import { td, tn, type DashKey } from "./texts.ts";
 
@@ -134,7 +135,7 @@ class SiteCardContent extends CardContent {
     const areas = this.resolved()?.[site.id]?.areas;
     const summary = areas && siteSummary(hass, areas, payload.sites.general.hide_label);
     const lights = summary && (summary.lights ? tn(hass, "dash.lights_on", summary.lights) : td(hass, "dash.lights_off"));
-    const power = powerText(hass, payload.energy.nodes.find((n) => n.id === site.energy_node));
+    const power = powerText(hass, payload.energy.nodes.find((n) => n.id === site.energy_node && !n.hidden));
     const names = (summary?.open ?? []).map((id) => hass.formatEntityName?.(hass.states[id]) ?? id).join(", ");
     return this.card(
       html`<div class="top">

@@ -95,28 +95,36 @@ async ([v04, dashboard]) => {
 }
 """
 
-# Im Einrichtungs-Panel: einer Lampe ohne eigenen Namen einen anderen Raum geben; Ergebnis: neuer Raum des Geräts
+# Im Einrichtungs-Panel: einen Raum wählen und eine Lampe ohne eigenen Namen dorthin holen; Ergebnis: neuer Raum des Geräts
 ASSIGN = """
 async (panel) => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   panel.goto("assign");
-  panel.assign.open = false;
-  panel.requestUpdate();
   await wait(1000);
   const { hass } = panel;
-  const light = Object.values(hass.entities).find((e) => e.entity_id.startsWith("light.") && e.device_id && !e.name);
+  const light = Object.values(hass.entities).find((e) => e.entity_id.startsWith("light.") && e.device_id && !e.name && !e.hidden);
   if (!light) return "keine Lampe ohne eigenen Namen gefunden";
-  const row = [...panel.renderRoot.querySelectorAll(".row.entity")].find((r) => r.textContent.includes(light.entity_id));
-  const select = row.querySelector("select");
-  const old = hass.devices[light.device_id].area_id;
-  if (select.value !== old) return `zeigt ${select.value} statt ${old}`;
-  const area = [...select.options].find((o) => o.value && o.value !== old).value;
-  select.value = area;
-  select.dispatchEvent(new Event("change"));
+  const device = hass.devices[light.device_id];
+  const target = Object.values(hass.areas).find((a) => a.area_id !== device.area_id);
+  const room = [...panel.renderRoot.querySelectorAll(".choice")].find((b) => b.textContent.trim().startsWith(target.name));
+  if (!room) return `${target.name} steht nicht zur Auswahl`;
+  room.click();
+  Object.assign(panel.assign, { open: false, q: light.entity_id });
+  await wait(500);
+  const name = device.name_by_user || device.name;
+  const row = [...panel.renderRoot.querySelectorAll(".card.edit .row.entity")].find((r) => r.textContent.includes(name) && r.querySelector(".btn"));
+  if (!row) return `${name} lässt sich nicht hinzufügen`;
+  row.querySelector(".btn").click();
   await wait(2000);
   const now = panel.hass.devices[light.device_id].area_id;
-  return now === area ? "" : `Raum ist ${now} statt ${area}`;
+  return now === target.area_id ? "" : `Raum ist ${now} statt ${target.area_id}`;
 }
+"""
+
+# Zahl der brennenden Lampen
+LIGHTS = """
+() => Object.values(document.querySelector("home-assistant").hass.states)
+  .filter((s) => s.entity_id.startsWith("light.") && s.state === "on").length
 """
 
 # In der Seite: Standort umbenennen, wie von einem anderen Gerät aus; die offenen Karten müssen es mitbekommen
@@ -247,6 +255,28 @@ def check_navbar(page: Page, views: list[str], look: Any) -> list[str]:
     return problems
 
 
+def check_back(page: Page, look: Any) -> list[str]:
+    """Am Handy vom Start in Standort und Etage und mit dem Pfeil der Kopfleiste denselben Weg zurück."""
+    page.goto(f"{HA}/{DASHBOARD}/start")
+    page.wait_for_timeout(6000)
+    way = ["start"]
+    try:
+        for card in ("multisite-site-card", "multisite-floor-card"):
+            page.locator(card).first.click(timeout=5000)
+            page.wait_for_timeout(2500)
+            way.append(page.url.rsplit("/", 1)[-1])
+        look("zurueck-etage", False)
+        while len(way) > 1:
+            way.pop()
+            page.locator("hui-root ha-icon-button-arrow-prev").click(timeout=5000)
+            page.wait_for_timeout(2500)
+            if not page.url.endswith(f"/{way[-1]}"):
+                return [f"Zurück führt zu {page.url} statt {way[-1]}"]
+    except TimeoutError as err:
+        return [f"Zurück am Handy ({page.url}): {err}"[:400]]
+    return []
+
+
 def check_phone(page: Page, look: Any) -> list[str]:
     """Handy-Vorschau am PC (neben der Seitenleiste bleiben 1024 px): Dashboard samt ungespeichertem Namen."""
     small = page.viewport_size
@@ -260,7 +290,8 @@ def check_phone(page: Page, look: Any) -> list[str]:
         page.locator("multisite-setup-panel").evaluate(
             "(p) => p.edit({ ...p.draft, sites: p.draft.sites.map((s, k) => (k ? s : { ...s, name: 'Nur Entwurf' })) })"
         )
-        frame.locator("hui-view-header").get_by_text("Nur Entwurf").first.wait_for(timeout=10000)
+        # der Standort steht nicht in der Leiste: Unteransicht, sein Name in der Kopfleiste
+        frame.locator("hui-root .main-title", has_text="Nur Entwurf").first.wait_for(timeout=10000)
         # neuer, noch nicht gespeicherter Standort: das Handy muss zu ihm wechseln
         page.locator("multisite-setup-panel").evaluate(
             """(p) => {
@@ -321,7 +352,8 @@ def check_dashboards(page: Page, look: Any) -> list[str]:
     panel.evaluate("""(p) => {
       const [first, d] = p.draft.dashboards;
       const phone = { ...d.phone, pages: ["alle-lichter", "strom"] };
-      const desktop = { ...d.desktop, pages: ["orte", "start"], bar: false };
+      const start = ["greeting", "outdoor", "panic", "all_off", "sites"];
+      const desktop = { ...d.desktop, pages: ["orte", "start"], start, bar: false };
       p.edit({ ...p.draft, dashboards: [first, { ...d, phone, desktop }] });
     }""")
     look("einrichtung-dashboards-neu")
@@ -353,6 +385,22 @@ def check_dashboards(page: Page, look: Any) -> list[str]:
     look("zweites-pc")
     if not page.url.endswith("/orte"):
         problems.append(f"PC-Version öffnet {page.url} statt orte")
+    # Knöpfe der Startseite: „Panik“ (halten) macht Licht an, „Alles aus“ wieder aus
+    page.goto(f"{HA}/multisite-zweites-haus/start")
+    page.wait_for_timeout(6000)
+    buttons = page.locator("multisite-action-card")
+    lit = []
+    for button, held in ((buttons.last, 0), (buttons.first, 100), (buttons.first, 2500), (buttons.last, 0)):
+        button.click(delay=held)
+        page.wait_for_timeout(2500)
+        lit.append(page.evaluate(LIGHTS))
+        look(f"knoepfe-{len(lit)}")
+    if not lit[0] == lit[1] < lit[2] > lit[3]:
+        problems.append(
+            f"Knöpfe der Startseite: Lampen an nach Alles aus, Antippen, Halten, Alles aus: {lit}"
+        )
+    page.goto(f"{HA}/multisite-zweites-haus")
+    page.wait_for_timeout(6000)
     # schmaler ziehen: ohne Neuladen kommt die Handy-Version
     page.set_viewport_size(small)
     page.wait_for_timeout(5000)
@@ -439,6 +487,7 @@ def run(page: Page, shots: Path) -> list[str]:
     look("raum-zugeordnet")
 
     problems += check_navbar(page, views, look)
+    problems += check_back(page, look)
     problems += check_dashboards(page, look)
     problems += check_phone(page, look)
 

@@ -75,6 +75,11 @@ pub struct AreaEntry {
     pub labels: Vec<String>,
     #[serde(default)]
     pub icon: Option<String>,
+    /// In HA beim Bereich gewählte Sensoren; nur die Strategie im Browser liefert sie
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_entity_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub humidity_entity_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

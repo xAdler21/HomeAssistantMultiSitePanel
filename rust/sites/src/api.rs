@@ -44,6 +44,16 @@ pub fn sites_diagnose(config: &str, registry: &str) -> ApiResult<String> {
     )))
 }
 
+/// `[{"device", "entity", "area", "also"}]`: Raumvorschläge nach Namen; `own` sind die Entitäten mit eigenem Namen.
+pub fn assign_suggest(config: &str, registry: &str, own: &str) -> ApiResult<String> {
+    let config: SitesConfig = parse("SitesConfig", config)?;
+    Ok(to_json(&crate::suggest::suggest(
+        &config,
+        &parse("Registry", registry)?,
+        &parse("own", own)?,
+    )))
+}
+
 /// Normalisierte `PlansConfig`; bei Hinweisen der Stufe `error` ein Fehler `invalid` mit allen Hinweisen.
 pub fn plans_normalize(config: &str) -> ApiResult<String> {
     let (config, issues) = crate::plans::normalize(parse("PlansConfig", config)?, None);
@@ -230,6 +240,7 @@ mod tests {
                 let _ = sites_resolve(config, registry);
                 let _ = sites_diagnose(config, registry);
                 let _ = migrate_v04(config, registry);
+                let _ = assign_suggest(config, registry, "[]");
             }
         }
         // 0.4: jede Form an jeder Stelle

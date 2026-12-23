@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::flow::notable;
 use crate::graph::{Filter, Sub};
-use crate::model::{EnergyConfig, Node};
+use crate::model::{EnergyConfig, Kind, Node};
 
 /// Mindestabweichung in kWh, darunter ist der Rest Rundung/Messrauschen.
 pub const REST_MIN_KWH: f64 = 0.05;
@@ -80,7 +80,12 @@ pub fn balance(
             let now = get(sums, node);
             let kids = sub.kids(v, &net);
             let complete = kids.iter().all(Option::is_some);
-            let untracked = match net[v] {
+            // Kessel und Erzeuger versorgen ihre Kinder mit dem, was sie erzeugen
+            let supplied = match node.kind {
+                Kind::Boiler | Kind::Generator if now.output.is_some() => now.output,
+                _ => net[v],
+            };
+            let untracked = match supplied {
                 Some(p) if complete && !kids.is_empty() => {
                     let rest = p - kids.iter().flatten().sum::<f64>();
                     notable(rest, p, REST_MIN_KWH).then_some(rest)
@@ -187,6 +192,21 @@ mod tests {
         let b = balance(&cfg, &now, &BTreeMap::new(), &electricity());
         assert_eq!(b.nodes["z"].untracked, Some(10.0));
         assert_eq!(b.total.input, Some(150.0));
+    }
+
+    #[test]
+    fn boiler_supplies_what_it_produces() {
+        let node = |id: &str, kind: &str| json!({"id": id, "medium": "heat", "kind": kind, "measurement": "full"});
+        let cfg: EnergyConfig = serde_json::from_value(json!({
+            "nodes": [node("kessel", "boiler"), node("hk1", "heating_circuit"), node("ww", "dhw")],
+            "edges": [{"from": "kessel", "to": "hk1"}, {"from": "kessel", "to": "ww"}]
+        }))
+        .unwrap();
+        let now = sums(json!({"kessel": {"out": 100.0}, "hk1": {"in": 60.0}, "ww": {"in": 30.0}}));
+        let filter = serde_json::from_value(json!({"medium": "heat"})).unwrap();
+        let b = balance(&cfg, &now, &BTreeMap::new(), &filter);
+        assert_eq!(b.nodes["kessel"].untracked, Some(10.0));
+        assert_eq!((b.total.input, b.total.output), (None, Some(100.0)));
     }
 
     #[test]

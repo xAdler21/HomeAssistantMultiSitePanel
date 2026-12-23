@@ -155,7 +155,7 @@ export function registryFromHass(hass: HassRegistry, labels: readonly Label[]) {
 export const fieldOf = (path: string): string => (path.includes(".") ? path.replace(/\[\d+\]$/, "") : path);
 
 const SHOWN =
-  /^(sites\[\d+\](\.(id|name|icon|image|mode|floors|areas|areas_title|important_label|users))?|general\.(weather|outdoor_temperature|domains|hide_label|favorite_label)|dashboards\[\d+\]\.(name|icon|(phone|desktop)\.(pages|sites|start)))$/;
+  /^(sites\[\d+\](\.(id|name|icon|image|mode|floors|areas|areas_title|important_label|users))?|general\.(weather|outdoor_temperature|domains|hide_label|favorite_label|panic|all_off)|dashboards\[\d+\]\.(name|icon|(phone|desktop)\.(pages|sites|start)))$/;
 
 /** Hat das Formular für diesen Pfad ein Feld? Sonst erscheint der Hinweis oben in der Liste. */
 export const placed = (path: string): boolean => SHOWN.test(fieldOf(path));

@@ -92,9 +92,13 @@ export const devices: DeviceEntry[] = [
   device("dev_hub", "Funk-Hub", "buero_links", { model: "Hub" }),
   // über den Hub verbunden: via_device_id vererbt keinen Bereich
   device("dev_bewegung", "Bewegungsmelder Hof", null, { via_device_id: "dev_hub" }),
-  device("dev_boiler", "Boiler", "heizung", { manufacturer: "EMS-ESP", model: "Gastherme" }),
-  device("dev_thermostat", "Thermostat", "wohnzimmer", { manufacturer: "EMS-ESP", model: "Bedienteil" }),
-  device("dev_mixer", "Mischer", "heizung", { manufacturer: "EMS-ESP", model: "Mischermodul" }),
+  device("dev_ems", "EMS-ESP", "heizung", { manufacturer: "EMS-ESP" }),
+  device("dev_ofen", "Heatsource", "heizung", { manufacturer: "EMS-ESP", model: "AM200", via_device_id: "dev_ems" }),
+  device("dev_wasser", "Water", "heizung", { manufacturer: "EMS-ESP", model: "MM100", via_device_id: "dev_ems" }),
+  device("dev_boiler", "Boiler", "heizung", { via_device_id: "dev_ems", manufacturer: "EMS-ESP", model: "Gastherme" }),
+  device("dev_thermostat", "Thermostat", "wohnzimmer", { via_device_id: "dev_ems", manufacturer: "EMS-ESP", model: "Bedienteil" }),
+  device("dev_mixer", "Mischer", "heizung", { via_device_id: "dev_ems", manufacturer: "EMS-ESP", model: "Mischermodul" }),
+  device("dev_klima", "Klima Küche", null, { model: "Temperatur und Feuchte" }),
   device("dev_wechselrichter", "Wechselrichter", "halle", { model: "WR 10" }),
 ];
 
@@ -165,7 +169,7 @@ add("cover.schlafzimmer_rollladen", "open", "Schlafzimmer Rollladen", { device_c
 add("cover.wohnzimmer_rollladen", "closed", "Wohnzimmer Rollladen", { device_class: "shutter", current_position: 0 }, { area_id: "wohnzimmer" });
 add("lock.haustuer", "locked", "Haustür", {}, { area_id: "garten", ...fav });
 add("valve.garten_bewaesserung", "closed", "Bewässerung", {}, { area_id: "garten" });
-add("media_player.wohnzimmer_tv", "on", "Fernseher", { device_class: "tv", volume_level: 0.2, source: "TV" }, { area_id: "wohnzimmer" });
+add("media_player.wohnzimmer_tv", "on", "Fernseher", { device_class: "tv", volume_level: 0.2, source: "TV", supported_features: 384 }, { area_id: "wohnzimmer" });
 add("scene.gute_nacht", "2026-12-01T21:00:00+00:00", "Gute Nacht", {}, { area_id: "wohnzimmer" });
 add("input_boolean.urlaub", "off", "Urlaubsmodus", { icon: "mdi:airplane" }, { area_id: "wohnzimmer" });
 add("switch.waschmaschine", "on", "Waschmaschine", {}, { area_id: "waschkueche" });
@@ -185,7 +189,15 @@ light("gewaechshaus", "Pflanzenlicht", true, "gewaechshaus");
 add("switch.gewaechshaus_pumpe", "off", "Gießpumpe", {}, { area_id: "gewaechshaus" });
 add("valve.schuppen_wasser", "open", "Wasserhahn Schuppen", {}, { area_id: "schuppen" });
 sensor("gewaechshaus_temperatur", "Gewächshaus Temperatur", 15.1, "°C", "temperature", { area_id: "gewaechshaus" });
-light("neu_ohne_raum", "Dimmer (neu)", false, null); // ohne Bereich (Räume zuordnen)
+// ohne Raum (Räume zuordnen): eindeutig, mehrdeutig und ohne passenden Namen
+light("neu_ohne_raum", "Dimmer (neu)", false, null);
+light("neu_kuechenzeile", "Küchenzeile", false, null);
+sensor("klima_kueche_temperatur", "Klima Küche Temperatur", 20.9, "°C", "temperature", { device_id: "dev_klima", name: "Temperatur" });
+sensor("klima_kueche_feuchte", "Klima Küche Luftfeuchte", 51, "%", "humidity", { device_id: "dev_klima", name: "Luftfeuchte" });
+sensor("klima_kueche_batterie", "Klima Küche Batterie", 91, "%", "battery", { device_id: "dev_klima", entity_category: "diagnostic" });
+light("neu_wohnzimmer", "Wohnzimmer Regal", false, null);
+add("siren.hof", "off", "Sirene Hof", { supported_features: 3 }, { area_id: "hof" });
+add("script.nachbarn_rufen", "off", "Nachbarn rufen", {});
 
 // Wetter und Außentemperatur
 add("weather.zuhause", "partlycloudy", "Zuhause", { temperature: 7.5, humidity: 81, temperature_unit: "°C", wind_speed: 11, wind_speed_unit: "km/h" });
@@ -217,11 +229,30 @@ ems("sensor", "boiler_curflowtemp", "Vorlauftemperatur", "52.4", "°C", "dev_boi
 ems("sensor", "boiler_selflowtemp", "Vorlauf soll", "55", "°C", "dev_boiler");
 ems("sensor", "boiler_rettemp", "Rücklauftemperatur", "41.8", "°C", "dev_boiler");
 ems("binary_sensor", "boiler_heatingpump", "Heizungspumpe", "on", null, "dev_boiler");
-ems("sensor", "boiler_dhw_curtemp", "Warmwasser", "49.6", "°C", "dev_boiler");
-ems("number", "boiler_dhw_settemp", "Warmwasser soll", "52", "°C", "dev_boiler");
-ems("binary_sensor", "boiler_dhw_chargepump", "Ladepumpe", "off", null, "dev_boiler");
+ems("sensor", "boiler_syspress", "Systemdruck", "1.6", "bar", "dev_boiler");
+ems("sensor", "boiler_heatingpumpmod", "Modulation Heizungspumpe", "62", "%", "dev_boiler");
+ems("sensor", "boiler_exhausttemp", "Abgastemperatur", "58.3", "°C", "dev_boiler");
+ems("sensor", "boiler_servicecode", "Statusmeldung", "-H", null, "dev_boiler");
+ems("sensor", "boiler_burnstarts", "Brennerstarts", "18342", null, "dev_boiler");
+ems("sensor", "boiler_nrgtotal", "Gesamtenergie", "30412", "kWh", "dev_boiler");
+ems("switch", "boiler_heatingactivated", "Heizbetrieb aktiviert", "on", null, "dev_boiler");
+ems("sensor", "water_dhw_temp", "dhw aktuelle Temperatur", "49.6", "°C", "dev_wasser");
+ems("number", "water_dhw_seltemp", "dhw gewählte Temperatur", "52", "°C", "dev_wasser");
+ems("binary_sensor", "water_dhw_pump", "dhw Pumpe", "off", null, "dev_wasser");
+ems("switch", "water_dhw_circ", "dhw Zirkulation aktiv", "on", null, "dev_wasser");
+ems("number", "water_dhw_disinfectiontemp", "dhw Desinfektionstemperatur", "65", "°C", "dev_wasser");
+ems("sensor", "heatsource_ahs1_altflowtemp", "ahs1 Alternative WE-Vorlauftemperatur", "64.2", "°C", "dev_ofen");
+ems("sensor", "heatsource_ahs1_altrettemp", "ahs1 Alternative WE-Rücklauftemperatur", "47.5", "°C", "dev_ofen");
+ems("binary_sensor", "heatsource_ahs1_apump", "ahs1 Alternative WE-Pumpe", "on", null, "dev_ofen");
+ems("sensor", "heatsource_ahs1_cyltoptemp", "ahs1 Speichertemperatur Oben", "61.8", "°C", "dev_ofen");
+ems("sensor", "heatsource_ahs1_cylcentertemp", "ahs1 Speichertemperatur Mitte", "44.1", "°C", "dev_ofen");
+ems("sensor", "heatsource_ahs1_cylbottomtemp", "ahs1 Speichertemperatur Unten", "28.6", "°C", "dev_ofen");
+ems("switch", "heatsource_ahs1_ahsactivated", "ahs1 Alt. Wärmeerzeuger aktiviert", "on", null, "dev_ofen");
+ems("sensor", "heatsource_ahs1_valvereturn", "ahs1 Rückflussventil", "35", "%", "dev_ofen");
 ems("sensor", "boiler_outdoortemp", "Außentemperatur", "7.1", "°C", "dev_boiler");
 ems("sensor", "thermostat_hc1_currtemp", "HK1 Raumtemperatur", "21.3", "°C", "dev_thermostat");
+ems("number", "thermostat_hc1_seltemp", "HK1 Raum soll", "21.5", "°C", "dev_thermostat");
+ems("sensor", "mixer_hc1_valvestatus", "HK1 Mischer", "42", "%", "dev_mixer");
 ems("sensor", "thermostat_hc1_targetflowtemp", "HK1 Vorlauf soll", "38", "°C", "dev_thermostat");
 ems("select", "thermostat_hc1_mode", "HK1 Betriebsart", "auto", null, "dev_thermostat");
 ems("sensor", "mixer_hc1_flowtemphc", "HK1 Vorlauf", "36.2", "°C", "dev_mixer");
@@ -257,6 +288,8 @@ export const sites: SitesConfig = {
     hide_label: "ausblenden",
     favorite_label: "favorit",
     domains: ["light", "switch", "cover", "climate", "fan", "lock", "valve", "media_player", "scene", "script", "button", "input_boolean"],
+    panic: ["lights_on", "sirens_on", "script.nachbarn_rufen"],
+    all_off: ["lights_off", "media_off", "sirens_off"],
   },
 };
 
@@ -304,19 +337,25 @@ export const energy: EnergyConfig = {
     { from: "kessel", to: "warmwasser" },
   ],
   heating_systems: [{
-    id: "therme_4a", name: "Therme 4a", node: "kessel", template: "ems_esp",
+    id: "therme_4a", name: "Therme 4a", node: "kessel", template: "ems_esp", source_name: "Kachelofen",
     mapping: {
       "boiler.burner": "binary_sensor.boiler_burngas", "boiler.modulation": "sensor.boiler_curburnpow",
       "boiler.flow_temp": "sensor.boiler_curflowtemp", "boiler.flow_temp_set": "sensor.boiler_selflowtemp",
       "boiler.return_temp": "sensor.boiler_rettemp", "boiler.pump": "binary_sensor.boiler_heatingpump",
-      "dhw.temp": "sensor.boiler_dhw_curtemp", "dhw.temp_set": "number.boiler_dhw_settemp",
-      "dhw.charge_pump": "binary_sensor.boiler_dhw_chargepump", "outdoor.temp": "sensor.boiler_outdoortemp",
+      "boiler.pressure": "sensor.boiler_syspress", "boiler.enabled": "switch.boiler_heatingactivated",
+      "dhw.temp": "sensor.water_dhw_temp", "dhw.temp_set": "number.water_dhw_seltemp",
+      "dhw.charge_pump": "binary_sensor.water_dhw_pump", "dhw.circulation": "switch.water_dhw_circ",
+      "source.flow_temp": "sensor.heatsource_ahs1_altflowtemp", "source.return_temp": "sensor.heatsource_ahs1_altrettemp",
+      "source.pump": "binary_sensor.heatsource_ahs1_apump", "source.enabled": "switch.heatsource_ahs1_ahsactivated",
+      "source.buffer_top": "sensor.heatsource_ahs1_cyltoptemp", "source.buffer_center": "sensor.heatsource_ahs1_cylcentertemp",
+      "source.buffer_bottom": "sensor.heatsource_ahs1_cylbottomtemp", "outdoor.temp": "sensor.boiler_outdoortemp",
     },
     circuits: [{
       name: "HK1 Fußboden",
       mapping: {
         flow_temp: "sensor.mixer_hc1_flowtemphc", flow_temp_set: "sensor.thermostat_hc1_targetflowtemp",
         pump: "binary_sensor.mixer_hc1_pumpstatus", mode: "select.thermostat_hc1_mode", room_temp: "sensor.thermostat_hc1_currtemp",
+        room_temp_set: "number.thermostat_hc1_seltemp", valve: "sensor.mixer_hc1_valvestatus",
       },
     }],
   }],

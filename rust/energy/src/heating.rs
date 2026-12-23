@@ -3,15 +3,19 @@
 //! Namensschema der EMS-ESP-Entitäten (MQTT-Discovery, Quelle: emsesp/EMS-ESP32 `src/core/mqtt.cpp`,
 //! `docs/dump_entities.csv`): `<präfix>_<gerät>[_<tag>]_<wert>`.
 //! - Präfix: leer (Einzelinstanz) oder der MQTT-Basisname, Standard `ems-esp` (HA macht `ems_esp` daraus).
-//! - Gerät: `boiler`, `thermostat`, `mixer`; Tag: `hc1`… für Heizkreise, `dhw` für Warmwasser.
+//! - Gerät: `boiler`, `thermostat`, `mixer`, `heatsource`; Tag: `hc1`… für Heizkreise, `dhw` für Warmwasser, `ahs1`…
+//!   für den alternativen Wärmeerzeuger (AWE-Modul AM200: Kachelofen, Holzkessel); der Tag zählt beim Erkennen nicht.
+//! - Alles, was die Vorlage nicht kennt, zeigt die Karte unter „Alle Werte“ (alle Entitäten der EMS-Geräte).
 //! - Wert: Kurzname (`curflowtemp`, Standard) oder langer Name (`current_flow_temperature`, Format „v3.4“).
 //! - Warmwasser: bis 3.6 und im Format „3.6-kompatibel“ `ww…` ohne Tag (`boiler_wwcurtemp`), seit 3.7
-//!   `dhw_…` (`boiler_dhw_curtemp`); lange Namen immer `boiler_dhw_…`.
+//!   `dhw_…` (`boiler_dhw_curtemp`); lange Namen immer `boiler_dhw_…`. Ein eigenes Warmwassermodul meldet sich als
+//!   Gerät `water` (`water_dhw_temp`, bis 3.6 `mixer_wwc1_wwtemp`) und geht dem Kessel vor.
 //!
 //! Erkannt wird am Objektteil der Entitäts-ID (klein, alles außer a–z/0–9 wird `_`). Je Präfix entsteht eine
 //! Anlage; Heizkreise je Nummer `hcN`. Kandidaten müssen Domain und (falls beide bekannt) Einheit erfüllen;
 //! bei mehreren gewinnt das frühere Muster, dann die kleinere Entitäts-ID.
-//! `score` = gefundene Werte / erwartete Werte (Anlagenwerte + Heizkreiswerte × gefundene Heizkreise).
+//! `score` = gefundene Werte / erwartete Werte (Anlagenwerte + Heizkreiswerte × gefundene Heizkreise; der zweite
+//! Wärmeerzeuger nur, wenn etwas von ihm da ist).
 
 use std::collections::BTreeMap;
 
@@ -34,8 +38,28 @@ pub struct ValueDef {
 const TEMP: &[&str] = &["sensor", "number", "input_number"];
 const ON_OFF: &[&str] = &["binary_sensor", "switch", "input_boolean"];
 const C: Option<&str> = Some("°C");
+const PERCENT: Option<&str> = Some("%");
+const SENSOR: &[&str] = &["sensor"];
+const SWITCH: &[&str] = &["switch", "input_boolean"];
 
-/// Werte der Anlage (Kessel, Warmwasser, Außentemperatur).
+const fn def(
+    key: &'static str,
+    [de, en]: [&'static str; 2],
+    domains: &'static [&'static str],
+    unit: Option<&'static str>,
+    ems: &'static [&'static str],
+) -> ValueDef {
+    ValueDef {
+        key,
+        de,
+        en,
+        domains,
+        unit,
+        ems,
+    }
+}
+
+/// Werte der Anlage (Kessel, Warmwasser, zweiter Wärmeerzeuger, Außentemperatur).
 pub const SYSTEM_VALUES: &[ValueDef] = &[
     ValueDef {
         key: "boiler.burner",
@@ -85,6 +109,41 @@ pub const SYSTEM_VALUES: &[ValueDef] = &[
         unit: None,
         ems: &["boiler_heatingpump", "boiler_heating_pump"],
     },
+    def(
+        "boiler.pump_mod",
+        ["Pumpenleistung", "Pump power"],
+        SENSOR,
+        PERCENT,
+        &["boiler_heatingpumpmod", "boiler_heating_pump_modulation"],
+    ),
+    def(
+        "boiler.pressure",
+        ["Druck", "Pressure"],
+        SENSOR,
+        Some("bar"),
+        &["boiler_syspress", "boiler_system_pressure"],
+    ),
+    def(
+        "boiler.exhaust_temp",
+        ["Abgas", "Exhaust"],
+        SENSOR,
+        C,
+        &["boiler_exhausttemp", "boiler_exhaust_temperature"],
+    ),
+    def(
+        "boiler.status",
+        ["Statuscode", "Status code"],
+        SENSOR,
+        None,
+        &["boiler_servicecode", "boiler_service_code"],
+    ),
+    def(
+        "boiler.enabled",
+        ["Heizbetrieb", "Heating"],
+        SWITCH,
+        None,
+        &["boiler_heatingactivated", "boiler_heating_activated"],
+    ),
     ValueDef {
         key: "dhw.temp",
         de: "Warmwasser",
@@ -92,6 +151,9 @@ pub const SYSTEM_VALUES: &[ValueDef] = &[
         domains: TEMP,
         unit: C,
         ems: &[
+            "water_dhw_temp",
+            "water_dhw_wwtemp",
+            "water_dhw_current_temperature",
             "boiler_dhw_curtemp",
             "boiler_wwcurtemp",
             "boiler_dhw_current_intern_temperature",
@@ -104,6 +166,8 @@ pub const SYSTEM_VALUES: &[ValueDef] = &[
         domains: TEMP,
         unit: C,
         ems: &[
+            "water_dhw_seltemp",
+            "water_dhw_selected_temperature",
             "boiler_dhw_settemp",
             "boiler_wwsettemp",
             "boiler_dhw_set_temperature",
@@ -120,6 +184,8 @@ pub const SYSTEM_VALUES: &[ValueDef] = &[
         unit: None,
         // ohne Ladepumpe (Kombitherme): „Laden“ als Ersatz
         ems: &[
+            "water_dhw_pump",
+            "water_dhw_pumpstatus",
             "boiler_dhw_chargepump",
             "boiler_wwchargepump",
             "boiler_dhw_charge_pump",
@@ -127,6 +193,126 @@ pub const SYSTEM_VALUES: &[ValueDef] = &[
             "boiler_wwcharging",
         ],
     },
+    def(
+        "dhw.circulation",
+        ["Zirkulation", "Circulation"],
+        ON_OFF,
+        None,
+        &[
+            "water_dhw_circ",
+            "water_dhw_circulation_active",
+            "boiler_dhw_circ",
+            "boiler_wwcirc",
+            "boiler_dhw_circulation_active",
+        ],
+    ),
+    def(
+        "dhw.once",
+        ["Einmal laden", "Charge once"],
+        SWITCH,
+        None,
+        &[
+            "boiler_dhw_onetime",
+            "boiler_wwonetime",
+            "boiler_dhw_one_time_charging",
+        ],
+    ),
+    def(
+        "dhw.enabled",
+        ["Warmwasserbereitung", "Hot water heating"],
+        SWITCH,
+        None,
+        &["boiler_dhw_activated", "boiler_wwactivated"],
+    ),
+    def(
+        "source.flow_temp",
+        ["Vorlauf", "Flow temperature"],
+        TEMP,
+        C,
+        &[
+            "heatsource_altflowtemp",
+            "heatsource_aflowtemp",
+            "heatsource_alternative_hs_flow_temperature",
+        ],
+    ),
+    def(
+        "source.return_temp",
+        ["Rücklauf", "Return temperature"],
+        TEMP,
+        C,
+        &[
+            "heatsource_altrettemp",
+            "heatsource_arettemp",
+            "heatsource_alternative_hs_return_temperature",
+        ],
+    ),
+    def(
+        "source.pump",
+        ["Pumpe", "Pump"],
+        ON_OFF,
+        None,
+        &["heatsource_apump", "heatsource_alternative_hs_pump"],
+    ),
+    def(
+        "source.pump_mod",
+        ["Pumpenleistung", "Pump power"],
+        SENSOR,
+        PERCENT,
+        &[
+            "heatsource_apumpmod",
+            "heatsource_alternative_hs_pump_modulation",
+        ],
+    ),
+    def(
+        "source.buffer_top",
+        ["Puffer oben", "Buffer top"],
+        TEMP,
+        C,
+        &[
+            "heatsource_cyltoptemp",
+            "heatsource_acyltoptemp",
+            "heatsource_cylinder_top_temperature",
+        ],
+    ),
+    def(
+        "source.buffer_center",
+        ["Puffer Mitte", "Buffer center"],
+        TEMP,
+        C,
+        &[
+            "heatsource_cylcentertemp",
+            "heatsource_acylcentertemp",
+            "heatsource_cylinder_center_temperature",
+        ],
+    ),
+    def(
+        "source.buffer_bottom",
+        ["Puffer unten", "Buffer bottom"],
+        TEMP,
+        C,
+        &[
+            "heatsource_cylbottomtemp",
+            "heatsource_acylbottomtemp",
+            "heatsource_cylinder_bottom_temperature",
+        ],
+    ),
+    def(
+        "source.flue_temp",
+        ["Abgas", "Flue gas"],
+        SENSOR,
+        C,
+        &["heatsource_fluegastemp", "heatsource_flue_gas_temperature"],
+    ),
+    def(
+        "source.enabled",
+        ["Freigabe", "Enabled"],
+        SWITCH,
+        None,
+        &[
+            "heatsource_ahsactivated",
+            "heatsource_alternate_heat_source_activation",
+        ],
+    ),
     ValueDef {
         key: "outdoor.temp",
         de: "Außentemperatur",
@@ -171,6 +357,16 @@ pub const CIRCUIT_VALUES: &[ValueDef] = &[
         unit: None,
         ems: &["mixer_hc#_pumpstatus", "mixer_hc#_pump_status_pc1"],
     },
+    def(
+        "valve",
+        ["Mischer", "Mixing valve"],
+        SENSOR,
+        PERCENT,
+        &[
+            "mixer_hc#_valvestatus",
+            "mixer_hc#_mixing_valve_actuator_vc1",
+        ],
+    ),
     ValueDef {
         key: "mode",
         de: "Modus",
@@ -190,6 +386,16 @@ pub const CIRCUIT_VALUES: &[ValueDef] = &[
             "thermostat_hc#_current_room_temperature",
         ],
     },
+    def(
+        "room_temp_set",
+        ["Raum soll", "Room setpoint"],
+        TEMP,
+        C,
+        &[
+            "thermostat_hc#_seltemp",
+            "thermostat_hc#_selected_room_temperature",
+        ],
+    ),
 ];
 
 /// Vorlage `generic`: Kessel-Grundwerte, dazu frei benannte Werte (Holz, Öl, Anlagen ohne Bus).
@@ -300,7 +506,12 @@ pub fn ems_suggest(entities: &[EntityInfo]) -> Suggestions {
         .into_values()
         .map(|(system, circuits)| {
             let found = system.len() + circuits.values().map(BTreeMap::len).sum::<usize>();
-            let expected = SYSTEM_VALUES.len() + CIRCUIT_VALUES.len() * circuits.len();
+            // Einen zweiten Wärmeerzeuger haben die wenigsten, sein Fehlen zählt nicht als Lücke
+            let second = |k: &str| k.starts_with("source.");
+            let expected = (SYSTEM_VALUES.iter())
+                .filter(|d| !second(d.key) || system.keys().any(|k| second(k)))
+                .count()
+                + CIRCUIT_VALUES.len() * circuits.len();
             SystemSuggestion {
                 mapping: ids(system),
                 circuits: circuits
@@ -331,9 +542,18 @@ fn split(object: &str) -> Option<(String, String, Option<u32>)> {
         })
         .collect();
     let mut tokens: Vec<&str> = clean.split('_').filter(|t| !t.is_empty()).collect();
-    let i = tokens
-        .iter()
-        .position(|t| matches!(*t, "boiler" | "thermostat" | "mixer"))?;
+    let water = |t: Option<&&str>| t.is_some_and(|t| numbered(t, "dhw") || numbered(t, "wwc"));
+    let i = (0..tokens.len()).find(|&i| match tokens[i] {
+        "boiler" | "thermostat" | "mixer" | "heatsource" => true,
+        "water" => water(tokens.get(i + 1)),
+        _ => false,
+    })?;
+    if matches!(tokens[i], "water" | "mixer") && water(tokens.get(i + 1)) {
+        (tokens[i], tokens[i + 1]) = ("water", "dhw");
+    }
+    if tokens[i] == "heatsource" && tokens.get(i + 1).is_some_and(|t| numbered(t, "ahs")) {
+        tokens.remove(i + 1);
+    }
     let hc = tokens
         .get(i + 1)
         .and_then(|t| t.strip_prefix("hc")?.parse::<u32>().ok());
@@ -341,6 +561,11 @@ fn split(object: &str) -> Option<(String, String, Option<u32>)> {
         tokens[i + 1] = "hc#";
     }
     Some((tokens[..i].join("_"), tokens[i..].join("_"), hc))
+}
+
+/// `dhw`, `dhw1`, `ahs2` …
+fn numbered(token: &str, tag: &str) -> bool {
+    (token.strip_prefix(tag)).is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn unit_ok(want: Option<&str>, have: Option<&str>) -> bool {
@@ -440,8 +665,59 @@ mod tests {
             sys.circuits[1].mapping["pump"],
             "switch.ems_esp_mixer_hc2_pumpstatus"
         );
-        // 6 Anlagenwerte + 3 Heizkreiswerte von 10 + 2 × 5
-        assert_eq!(sys.score, 9.0 / 20.0);
+        // 6 Anlagenwerte + 3 Heizkreiswerte von 18 + 2 × 7
+        assert_eq!(sys.score, 9.0 / 32.0);
+    }
+
+    /// Kachelofen am AWE-Modul (AM200), kurze und lange Namen
+    #[test]
+    fn second_heat_source() {
+        let s = ems_suggest(&entities(&[
+            ("sensor.ems_esp_boiler_curflowtemp", Some("°C")),
+            ("sensor.ems_esp_heatsource_ahs1_altflowtemp", Some("°C")),
+            ("sensor.ems_esp_heatsource_ahs1_cyltoptemp", Some("°C")),
+            ("binary_sensor.ems_esp_heatsource_ahs1_apump", None),
+            ("switch.ems_esp_heatsource_ahs1_ahsactivated", None),
+        ]));
+        assert_eq!(s.systems.len(), 1);
+        let m = &s.systems[0].mapping;
+        assert_eq!(
+            m["source.flow_temp"],
+            "sensor.ems_esp_heatsource_ahs1_altflowtemp"
+        );
+        assert_eq!(
+            m["source.buffer_top"],
+            "sensor.ems_esp_heatsource_ahs1_cyltoptemp"
+        );
+        assert_eq!(
+            m["source.pump"],
+            "binary_sensor.ems_esp_heatsource_ahs1_apump"
+        );
+        assert_eq!(
+            m["source.enabled"],
+            "switch.ems_esp_heatsource_ahs1_ahsactivated"
+        );
+        let s = ems_suggest(&entities(&[(
+            "sensor.heatsource_ahs1_alternative_hs_return_temperature",
+            Some("°C"),
+        )]));
+        assert!(s.systems[0].mapping.contains_key("source.return_temp"));
+    }
+
+    #[test]
+    fn hot_water_module_wins_over_the_boiler() {
+        let s = ems_suggest(&entities(&[
+            ("sensor.boiler_dhw_curtemp", Some("°C")),
+            ("sensor.water_dhw_temp", Some("°C")),
+            ("binary_sensor.water_dhw1_pump", None),
+            ("sensor.hot_water_boiler_rettemp", Some("°C")),
+        ]));
+        assert_eq!(s.systems.len(), 2, "hot_water ist ein Präfix, kein Modul");
+        let m = &s.systems[0].mapping;
+        assert_eq!(m["dhw.temp"], "sensor.water_dhw_temp");
+        assert_eq!(m["dhw.charge_pump"], "binary_sensor.water_dhw1_pump");
+        let s = ems_suggest(&entities(&[("sensor.mixer_wwc1_wwtemp", Some("°C"))]));
+        assert_eq!(s.systems[0].mapping["dhw.temp"], "sensor.mixer_wwc1_wwtemp");
     }
 
     #[test]

@@ -865,3 +865,222 @@ fn minimal_input_and_errors() {
         strategy_generate(&input().to_string()).unwrap()
     );
 }
+
+/// Am Handy mit Leiste: alles, was nicht in der Leiste steht, hat den Zurück-Pfeil
+#[test]
+fn back_arrow_on_the_phone() {
+    let mut inp = input();
+    inp["options"] = json!({"navbar": true});
+    inp["device"] = json!("phone");
+    let out = generate(&inp);
+    for v in out["views"].as_array().unwrap() {
+        let path = v["path"].as_str().unwrap();
+        let tab = ["start", "orte", "strom", "waerme"].contains(&path);
+        assert_eq!(v["subview"] == json!(true), !tab, "{path}");
+        // Pfeil geht im Verlauf zurück, nicht zu einem festen View
+        assert!(v["back_path"].is_null(), "{path}");
+    }
+    // Standort in der Leiste, ohne Leiste oder am PC: Reiter wie bisher
+    inp["config"]["dashboards"] =
+        json!([{"id": "a", "name": "A", "phone": {"pages": ["start", "linden"]}}]);
+    let out = generate(&inp);
+    assert!(view(&out, "linden")["subview"].is_null());
+    assert_eq!(view(&out, "firma")["subview"], true);
+    inp["options"] = json!({"navbar": false});
+    assert!(view(&generate(&inp), "firma")["subview"].is_null());
+    inp["options"] = json!({"navbar": true});
+    inp["device"] = json!("desktop");
+    let out = generate(&inp);
+    assert!(view(&out, "firma")["subview"].is_null());
+    assert_eq!(view(&out, "firma-halle")["back_path"], "firma");
+}
+
+#[test]
+fn start_buttons() {
+    let mut inp = input();
+    inp["config"]["dashboards"] = json!([{"id": "a", "name": "A", "desktop": {
+        "start": ["outdoor", "greeting", "panic", "favorites", "all_off"]}}]);
+    inp["config"]["general"]["outdoor_temperature"] = json!("sensor.aussen");
+    inp["config"]["general"]["panic"] = json!([
+        "lights_on",
+        "covers_open",
+        "sirens_on",
+        "script.alarm",
+        "script.weg"
+    ]);
+    inp["config"]["general"]["all_off"] = json!(["switches_off"]);
+    inp["registry"]["entities"].as_array_mut().unwrap().extend([
+        json!({"entity_id": "light.ohne_raum"}),
+        json!({"entity_id": "switch.ohne_raum"}),
+        json!({"entity_id": "script.alarm"}),
+        json!({"entity_id": "cover.rollo", "area_id": "kueche", "device_class": "shutter"}),
+        json!({"entity_id": "cover.tor", "area_id": "kueche", "device_class": "gate"}),
+    ]);
+    let start = |inp: &Value| view(&generate(inp), "start")["sections"].clone();
+    let sections = start(&inp);
+    // Außentemperatur und Panik nebeneinander: die Begrüßung dazwischen ist keine Sektion
+    let first = sections[0]["cards"].as_array().unwrap();
+    assert_eq!(
+        first[0],
+        json!({"type": "tile", "entity": "sensor.aussen", "name": "Außentemperatur"})
+    );
+    let calls = |card: &Value| -> Vec<String> {
+        (card["calls"].as_array().unwrap().iter())
+            .map(|c| c["action"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let has = |card: &Value, id: &str| card.to_string().contains(&format!("\"{id}\""));
+    assert_eq!(first[1]["kind"], "panic");
+    // keine Sirene da, Skript „weg“ gibt es nicht
+    assert_eq!(
+        calls(&first[1]),
+        ["light.turn_on", "cover.open_cover", "script.turn_on"]
+    );
+    for id in ["light.ohne_raum", "light.halle_strahler", "cover.rollo"] {
+        assert!(has(&first[1], id), "{id}");
+    }
+    // ausgeblendet, versteckt, Tore und Abdeckungen ohne Klasse
+    for id in [
+        "light.bad_decke",
+        "light.bad_spiegel",
+        "cover.tor",
+        "cover.garage",
+    ] {
+        assert!(!has(&first[1], id), "{id}");
+    }
+    // nach den Favoriten eine eigene Sektion; Schalter nur mit Raum in einem Standort
+    let off = sections[2]["cards"][0].clone();
+    assert_eq!(calls(&off), ["switch.turn_off"]);
+    assert!(has(&off, "switch.kompressor") && !has(&off, "switch.ohne_raum"));
+    assert!(!has(&off, "switch.bad_kindersicherung"));
+    // Schalter an einem Gerät der Heizanlage bleiben an
+    let mut heating = inp.clone();
+    heating["energy"]["heating_systems"][0]["mapping"] =
+        json!({"boiler.pump": "switch.kompressor"});
+    assert!(!has(&start(&heating), "switch.kompressor"));
+    // auch wenn der Kessel ausgeblendet ist
+    let boiler = heating["energy"]["heating_systems"][0]["node"].clone();
+    for n in heating["energy"]["nodes"].as_array_mut().unwrap() {
+        n["hidden"] = json!(n["id"] == boiler);
+    }
+    assert!(!has(&start(&heating), "switch.kompressor"));
+    // Schalter ohne Gerät (YAML), direkt zugeordnet
+    heating["registry"]["entities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"entity_id": "switch.holzkessel", "area_id": "kueche"}));
+    assert!(has(&start(&heating), "switch.holzkessel"));
+    heating["energy"]["heating_systems"][0]["mapping"]["boiler.burner"] =
+        json!("switch.holzkessel");
+    assert!(!has(&start(&heating), "switch.holzkessel"));
+    // EMS-ESP: auch ein Modul am selben Gateway, von dem kein Wert zugeordnet ist
+    let mut ems = inp.clone();
+    ems["registry"]["devices"].as_array_mut().unwrap().extend([
+        json!({"id": "kessel", "via_device_id": "ems"}),
+        json!({"id": "solar", "via_device_id": "ems"}),
+        json!({"id": "fuehler", "via_device_id": "zigbee"}),
+        json!({"id": "dose", "via_device_id": "zigbee"}),
+    ]);
+    ems["registry"]["entities"].as_array_mut().unwrap().extend([
+        json!({"entity_id": "sensor.kessel_vorlauf", "device_id": "kessel"}),
+        json!({"entity_id": "sensor.kessel_ruecklauf", "device_id": "kessel"}),
+        json!({"entity_id": "sensor.aussenfuehler", "device_id": "fuehler"}),
+        json!({"entity_id": "switch.steckdose", "device_id": "dose", "area_id": "kueche"}),
+        json!({"entity_id": "switch.solarpumpe", "device_id": "solar", "area_id": "kueche"}),
+    ]);
+    assert!(has(&start(&ems), "switch.solarpumpe"));
+    ems["energy"]["heating_systems"][0]["template"] = json!("ems_esp");
+    ems["energy"]["heating_systems"][0]["mapping"] = json!({"boiler.flow_temp": "sensor.kessel_vorlauf",
+        "boiler.return_temp": "sensor.kessel_ruecklauf", "outdoor.temp": "sensor.aussenfuehler"});
+    assert!(!has(&start(&ems), "switch.solarpumpe"));
+    // ein fremder Fühler nimmt nicht alle Steckdosen seiner Zigbee-Brücke mit
+    assert!(has(&start(&ems), "switch.steckdose"));
+
+    // nur der Standort des Dashboards, dann ohne Loses
+    inp["config"]["dashboards"][0]["desktop"]["sites"] = json!(["linden"]);
+    let panic = start(&inp)[0]["cards"][1].clone();
+    assert!(has(&panic, "light.kueche_decke"));
+    assert!(!has(&panic, "light.halle_strahler") && !has(&panic, "light.ohne_raum"));
+    // was der Benutzer nicht sehen darf, schaltet er auch nicht
+    inp["config"]["dashboards"][0]["desktop"]["sites"] = json!([]);
+    inp["user"]["id"] = json!("gast");
+    let panic = start(&inp)[0]["cards"][1].clone();
+    assert!(has(&panic, "light.kueche_decke") && !has(&panic, "light.halle_strahler"));
+    // nichts gewählt: kein Knopf
+    inp["config"]["general"]["panic"] = json!([]);
+    assert!(!start(&inp).to_string().contains("\"panic\""));
+}
+
+#[test]
+fn room_climate_in_headings() {
+    let mut inp = input();
+    inp["registry"]["entities"].as_array_mut().unwrap().extend([
+        json!({"entity_id": "sensor.kueche_temp", "area_id": "kueche", "device_class": "temperature"}),
+        json!({"entity_id": "sensor.kueche_feuchte", "area_id": "kueche", "device_class": "humidity"}),
+        json!({"entity_id": "sensor.wz_1", "area_id": "wohnzimmer", "device_class": "temperature"}),
+        json!({"entity_id": "sensor.wz_2", "area_id": "wohnzimmer", "device_class": "temperature"}),
+        json!({"entity_id": "sensor.lager_temp", "area_id": "lager", "device_class": "temperature"}),
+    ]);
+    let badges = |inp: &Value, path: &str, name: &str| -> Value {
+        (view(&generate(inp), path)["sections"]
+            .as_array()
+            .unwrap()
+            .iter())
+        .map(|s| s["cards"][0].clone())
+        .find(|h| h["heading"] == name)
+        .unwrap()["badges"]
+            .clone()
+    };
+    assert_eq!(
+        badges(&inp, "linden-eg", "Küche"),
+        json!([{"type": "entity", "entity": "sensor.kueche_temp", "color": "red"},
+               {"type": "entity", "entity": "sensor.kueche_feuchte", "color": "indigo"}])
+    );
+    // zwei Fühler: keiner geraten, außer HA kennt den richtigen
+    assert!(badges(&inp, "linden-eg", "Wohnzimmer").is_null());
+    inp["registry"]["areas"][4]["temperature_entity_id"] = json!("sensor.wz_2");
+    assert_eq!(
+        badges(&inp, "linden-eg", "Wohnzimmer")[0]["entity"],
+        "sensor.wz_2"
+    );
+    // ein Raum nur mit Fühler steht trotzdem da
+    assert_eq!(
+        badges(&inp, "firma-werkstatt", "Lager")[0]["entity"],
+        "sensor.lager_temp"
+    );
+}
+
+#[test]
+fn heating_history_and_hidden_energy() {
+    let mut i = input();
+    i["energy"]["heating_systems"][0]["name"] = json!("Therme 4a");
+    i["energy"]["heating_systems"][0]["mapping"] = json!({
+        "boiler.flow_temp": "sensor.vorlauf", "boiler.burner": "binary_sensor.brenner", "boiler.pressure": "sensor.druck",
+        "dhw.temp_set": "number.ww_soll", "source.buffer_top": "sensor.puffer_oben", "source.pump": "binary_sensor.ofenpumpe"
+    });
+    i["energy"]["heating_systems"][0]["circuits"] =
+        json!([{"mapping": {"flow_temp": "sensor.hk1", "pump": "switch.hk1_pumpe"}}]);
+    let out = generate(&i);
+    let sections = view(&out, "waerme")["sections"].as_array().unwrap().clone();
+    let graphs = sections
+        .iter()
+        .find(|s| s["cards"][0]["heading"] == "Therme 4a")
+        .unwrap();
+    assert_eq!(
+        graphs["cards"][1]["entities"],
+        json!(["sensor.vorlauf", "sensor.puffer_oben", "sensor.hk1"])
+    );
+    assert_eq!(
+        graphs["cards"][2]["entities"],
+        json!(["binary_sensor.brenner", "binary_sensor.ofenpumpe"])
+    );
+
+    // Kessel und Gaszähler ausgeblendet: keine Wärme mehr; Strom ohne den ausgeblendeten Knoten
+    for n in [1, 2, 3] {
+        i["energy"]["nodes"][n]["hidden"] = json!(true);
+    }
+    let out = generate(&i);
+    assert!(!paths(&out).contains(&"waerme"));
+    let text = view(&out, "strom").to_string();
+    assert!(text.contains("sensor.netz_leistung") && !text.contains("sensor.pv_leistung"));
+}

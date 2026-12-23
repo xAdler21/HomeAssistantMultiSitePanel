@@ -8,3 +8,4 @@ pub mod normalize;
 pub mod plans;
 pub mod registry;
 pub mod resolve;
+pub mod suggest;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HassEntityState, HomeAssistant } from "../shared/types.ts";
-import { cardView, entityArea, floorSummary, isOpen, powerText, siteSummary, stubFor, viewPath, type Hass } from "./model.ts";
+import { cardView, entityArea, floorSummary, type Hass, isOpen, navigate, powerText, runnable, siteSummary, stillOn, stubFor, viewPath } from "./model.ts";
 
 const st = (entity_id: string, state: string, attributes: Record<string, unknown> = {}): HassEntityState => ({ entity_id, state, attributes, last_changed: "" });
 const ent = (entity_id: string, more: Partial<HomeAssistant["entities"][string]> = {}) => ({ entity_id, labels: [], ...more });
@@ -98,4 +98,36 @@ test("Startwert der Kartenauswahl: ohne Entwürfe (fehlen im Dashboard), Etage v
   assert.deepEqual(stubFor(sites, resolved, true), { site: "haus", floor: "eg" });
   assert.deepEqual(stubFor([], {}, false), {});
   assert.deepEqual(stubFor(sites, {}, true), {});
+});
+
+test("Panik und Alles aus: nur Geräte, die es können und erreichbar sind", () => {
+  const state = (entity_id: string, value: string, supported_features?: number) => [entity_id, { entity_id, state: value, attributes: { supported_features }, last_changed: "" }] as const;
+  const hass = {
+    states: Object.fromEntries([state("light.a", "on"), state("light.weg", "unavailable"), state("cover.a", "closed", 15), state("cover.nur_position", "closed", 4),
+      state("media_player.a", "playing", 256), state("media_player.ohne", "playing", 1), state("media_player.aus", "standby", 256), state("script.gute_nacht", "off")]),
+  };
+  assert.deepEqual(
+    runnable(hass, [
+      { action: "light.turn_on", entity_id: ["light.a", "light.weg", "light.fehlt"] },
+      { action: "cover.open_cover", entity_id: ["cover.a", "cover.nur_position"] },
+      { action: "fan.turn_off", entity_id: ["fan.fehlt"] },
+    ]),
+    [{ action: "light.turn_on", entity_id: ["light.a"] }, { action: "cover.open_cover", entity_id: ["cover.a"] }],
+  );
+  const off = [
+    { action: "light.turn_off", entity_id: ["light.a", "light.weg"] },
+    { action: "media_player.turn_off", entity_id: ["media_player.a", "media_player.ohne", "media_player.aus"] },
+    { action: "script.turn_on", entity_id: ["script.gute_nacht"] },
+  ];
+  assert.equal(stillOn(hass, off), 2);
+});
+
+test("navigate merkt sich, woher man kam: danach richtet sich der Zurück-Pfeil von HA", () => {
+  const pushed: unknown[][] = [];
+  const g = globalThis as Record<string, unknown>;
+  const before = [g.history, g.location, g.window];
+  Object.assign(g, { history: { pushState: (...a: unknown[]) => pushed.push(a) }, location: { pathname: "/zuhause/start", search: "" }, window: new EventTarget() });
+  navigate("/zuhause/birkenweg");
+  [g.history, g.location, g.window] = before;
+  assert.deepEqual(pushed, [[{ from: "/zuhause/start" }, "", "/zuhause/birkenweg"]]);
 });

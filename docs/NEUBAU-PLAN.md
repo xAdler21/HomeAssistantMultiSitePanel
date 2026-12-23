@@ -515,3 +515,8 @@ Stand 2026-12-16. Abweichungen vom Plan oben, mit dem Nutzer geklärt oder aus s
 | E27 | Die Leiste schwebt mit runden Ecken und nur mit Symbolen, die offene Seite als farbige Pille; Beschriftung je Profil zuschaltbar. | Wunsch des Nutzers (Bildschirmfoto als Vorlage), flache Höhe und Durchsicht bleiben. |
 | E28 | Neue Seiten „Licht“ und „Zugang“ über alle Standorte, nur auf Wunsch. | In der Vorlage der Leiste des Nutzers vorhanden. |
 | E29 | Die Handy-Vorschau schiebt den Inhalt zur Seite, statt ihn zu überdecken. | Rückmeldung des Nutzers. |
+| E30 | „Räume zuordnen“ geht vom Raum aus: Raum wählen, dann Geräte und Entitäten jeder Art hinzufügen, mit Vorschlägen aus den Namen (`assign_suggest` in Rust). | Wunsch des Nutzers; die Liste nach Entität zeigte nur Schaltbares. |
+| E31 | Startseite mit Außentemperatur, Panik-Knopf (gedrückt halten) und „Alles aus“; was sie schalten, steht in `general.panic` und `general.all_off`. | Wunsch des Nutzers. |
+| E32 | Am Handy sind alle Views außerhalb der Leiste Subviews mit dem Zurück-Pfeil von HA. | Rückmeldung des Nutzers: Im Standort fehlte der Weg zurück (Folge von E22). |
+| E33 | Energieknoten lassen sich ausblenden (`hidden`): eingerichtet und im Whiteboard ausgegraut, in den Dashboards nicht vorhanden. | Wunsch des Nutzers. |
+| E34 | Heizungskarte: alle Werte von EMS-ESP, zweiter Wärmeerzeuger (AWE-Modul, Kachelofen), Warmwasser bei den Heizkreisen, Bedienen nur nach dem Entsperren. | Wunsch des Nutzers. |

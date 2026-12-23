@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { EnergyConfig, Issue } from "../../../shared/types.ts";
 import {
-  childrenOf, emptyEnergy, energyDraftKey, KINDS, MEDIA, newNode, nodeIssue, PARTS, parentsOf, readEnergyDraft, removeNode, renameNode, sensorMatches, setParents,
-  tabOf, TABS, writeEnergyDraft,
+  childrenOf, emptyEnergy, energyDraftKey, KINDS, kindsOf, MEDIA, newNode, nodeIssue, PARTS, parentsOf, readEnergyDraft, removeNode, renameNode, sensorKeys, sensorMatches, setHidden, setParents,
+  suppliers, tabOf, TABS, withSensors, writeEnergyDraft,
 } from "./logic.ts";
 
 const cfg = (): EnergyConfig => ({
@@ -49,6 +49,41 @@ test("Reiter: jedes Medium hat genau einen, Bausteine passen dazu", () => {
   assert.deepEqual(Object.values(TABS).flatMap((t) => t.media as readonly string[]).sort(), [...MEDIA].sort());
   for (const [tab, parts] of Object.entries(PARTS))
     for (const [key, kind, medium] of parts) assert.ok((KINDS as readonly string[]).includes(kind) && tabOf(medium) === tab, key);
+});
+
+test("Formular: nur, was zu Reiter, Art und Medium passt", () => {
+  assert.ok(!kindsOf("electricity").includes("boiler") && kindsOf("heating").includes("boiler") && kindsOf("water").includes("building"));
+  const node = (kind: string, medium: EnergyConfig["nodes"][number]["medium"]) => ({ ...newNode("x", "X", medium), kind });
+  assert.deepEqual(sensorKeys(node("meter", "gas")), ["power", "energy_in"]);
+  assert.deepEqual(sensorKeys(node("meter", "electricity")), ["power", "energy_in", "energy_out"]);
+  assert.deepEqual(sensorKeys(node("boiler", "heat")), ["power", "energy_out"]);
+  assert.deepEqual(sensorKeys({ ...node("meter", "gas"), sensors: { energy_out: "sensor.x" } }), ["power", "energy_in", "energy_out"], "Eingetragenes bleibt");
+
+  const c = cfg();
+  c.nodes.push(node("meter", "gas"), { ...node("generator", "water"), id: "brunnen" });
+  const ids = (id: string) => suppliers(c, c.nodes.find((n) => n.id === id)!).map((n) => n.id);
+  assert.deepEqual(ids("zaehler"), ["netz"], "Strom nur von Strom");
+  assert.deepEqual(ids("kessel"), ["netz", "zaehler", "x"], "Kessel auch von Strom, nie von Wasser");
+  c.edges.push({ from: "brunnen", to: "netz" });
+  assert.deepEqual(ids("netz"), ["zaehler", "brunnen"], "vorhandene Verbindung bleibt abwählbar");
+});
+
+test("Ausblenden: der Rahmen nimmt seine Mitglieder mit", () => {
+  const c = cfg();
+  c.nodes.push({ ...newNode("g", "Hof", "electricity"), kind: "group" });
+  c.edges.push({ from: "g", to: "zaehler" });
+  const off = setHidden(c, "g", true);
+  assert.deepEqual(off.nodes.filter((n) => n.hidden).map((n) => n.id), ["zaehler", "g"]);
+  assert.equal(JSON.stringify(setHidden(off, "g", false)), JSON.stringify(c), "wieder gezeigt: wie vorher");
+});
+
+test("Messung folgt den Sensoren", () => {
+  const n = newNode("x", "X", "gas");
+  const full = { ...n, ...withSensors(n, { energy_in: "sensor.gas" }) };
+  assert.equal(full.measurement, "full");
+  assert.equal(withSensors(full, { energy_in: null }).measurement, "none");
+  assert.equal(withSensors({ ...full, measurement: "partial" }, { energy_in: null }).measurement, "partial");
+  assert.equal(withSensors({ ...n, measurement: "planned" }, { power: "sensor.p" }).measurement, "planned");
 });
 
 test("Gruppe löschen: ihre Versorgung geht auf die Mitglieder über", () => {

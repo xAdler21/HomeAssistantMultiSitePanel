@@ -5,7 +5,7 @@ import { createHaDashboard, deleteHaDashboard, haDashboards, orphans, showing, s
 import type { Dashboard, Device, HomeAssistant, Profile, SitesConfig } from "../../shared/types.ts";
 import { apiError } from "../../shared/ws.ts";
 import { checkbox } from "./energy/ui.ts";
-import { createRow, field, group, issueBadge, pickList, textInput, type PickItem } from "./form.ts";
+import { choices, createRow, editHead, field, group, issueBadge, pickList, textInput, type PickItem } from "./form.ts";
 import { iconInput } from "./icon-picker.ts";
 import type { SetupPanel } from "./index.ts";
 import { suggestId } from "./logic.ts";
@@ -21,12 +21,15 @@ const PAGES: readonly (readonly [id: string, icon: string, text: SetupKey])[] = 
   ["strom", "mdi:flash", "setup.dash.page.electricity"],
   ["waerme", "mdi:fire", "setup.dash.page.heat"],
 ];
-const BLOCKS: readonly (readonly [id: string, icon: string, text: SetupKey])[] = [
+const BLOCKS: readonly (readonly [id: string, icon: string, text: SetupKey, note?: SetupKey])[] = [
   ["greeting", "mdi:hand-wave-outline", "setup.dash.block.greeting"],
   ["weather", "mdi:weather-partly-cloudy", "setup.dash.block.weather"],
   ["sites", "mdi:home-group", "setup.dash.block.sites"],
   ["favorites", "mdi:star-outline", "setup.dash.block.favorites"],
   ["alerts", "mdi:alert-outline", "setup.dash.block.alerts"],
+  ["outdoor", "mdi:thermometer", "setup.dash.block.outdoor", "setup.dash.block.outdoor_note"],
+  ["panic", "mdi:alarm-light", "setup.dash.block.panic", "setup.dash.block.panic_note"],
+  ["all_off", "mdi:power", "setup.dash.block.all_off", "setup.dash.block.all_off_note"],
   ["electricity", "mdi:flash", "setup.dash.block.electricity"],
   ["heat", "mdi:fire", "setup.dash.block.heat"],
   ["plans", "mdi:floor-plan", "setup.dash.block.plans"],
@@ -78,18 +81,17 @@ export function renderDashboards(p: SetupPanel) {
     <section class="card">
       <h2>${tx(h, "setup.nav.dashboards")}</h2>
       <p class="help">${tx(h, "setup.dash.intro")}</p>
-      <div class="list">
-        ${list.map((d, k) => {
-          const urls = linksOf(p, d.id).map((x) => `/${x.url_path ?? "lovelace"}`);
-          return html`<div class="row ${k === i ? "selected" : ""}">
-            <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => choose(k)}>
-              <ha-icon .icon=${d.icon || "mdi:home"}></ha-icon>
-              <span class="grow">${d.name || tx(h, "setup.sites.unnamed")}<small>${urls.join(" · ") || (p.links ? tx(h, "setup.dash.not_linked") : "")}</small></span>
-              ${issueBadge(p, p.issues.filter((x) => x.path.startsWith(`dashboards[${k}]`)))}
-            </button>
-          </div>`;
-        })}
-      </div>
+      ${choices(
+        list.map((d, k) => ({
+          id: String(k),
+          label: d.name || tx(h, "setup.sites.unnamed"),
+          icon: d.icon,
+          note: linksOf(p, d.id).map((x) => `/${x.url_path ?? "lovelace"}`).join(" · ") || (p.links ? tx(h, "setup.dash.not_linked") : ""),
+          badge: issueBadge(p, p.issues.filter((x) => x.path.startsWith(`dashboards[${k}]`))),
+        })),
+        String(i),
+        (id) => choose(Number(id)),
+      )}
       ${orphans(p.links ?? [], p.saved?.dashboards ?? []).map(
         (x) => html`<div class="toolbar">
           <span class="msg warning grow">${tx(h, "setup.dash.orphan", { name: x.title, url: `/${x.url_path}` })}</span>
@@ -128,14 +130,16 @@ function dashboardForm(p: SetupPanel, i: number) {
   };
   const asking = p.confirm === `dash:${i}`;
   const gone = links.filter((x) => x.id).map((x) => `„${x.title}“`);
-  return html`<section class="card">
-    <div class="card-head">
-      <ha-icon .icon=${dashboard.icon || "mdi:home"}></ha-icon>
-      <h2 class="grow">${dashboard.name || tx(h, "setup.sites.unnamed")}</h2>
-      ${asking || p.draft.dashboards.length < 2
+  return html`<section class="card edit">
+    ${editHead(
+      p,
+      dashboard.icon || "mdi:home",
+      dashboard.name || tx(h, "setup.sites.unnamed"),
+      "",
+      asking || p.draft.dashboards.length < 2
         ? nothing
-        : html`<button class="btn danger" @click=${() => (p.confirm = `dash:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${tx(h, "setup.delete")}</button>`}
-    </div>
+        : html`<button class="btn danger" @click=${() => (p.confirm = `dash:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${tx(h, "setup.delete")}</button>`,
+    )}
     ${asking
       ? html`<div class="confirm" role="alert">
           <span class="grow"
@@ -170,7 +174,7 @@ function dashboardForm(p: SetupPanel, i: number) {
 function profileForm(p: SetupPanel, path: string, profile: Profile, set: (patch: Partial<Profile>) => void) {
   const h = p.hass;
   const sites = p.draft.sites.map((s): PickItem => ({ id: s.id, label: s.name || s.id, icon: s.icon }));
-  const items = (list: typeof PAGES): PickItem[] => list.map(([id, icon, text]) => ({ id, icon, label: tx(h, text) }));
+  const items = (list: typeof BLOCKS): PickItem[] => list.map(([id, icon, text, note]) => ({ id, icon, label: tx(h, text), note: note && tx(h, note) }));
   const setPages = (pages: string[]) => {
     if (pages.length) set({ pages });
     else p.toast(tx(h, "setup.dash.one_page"), true); // Auswahl bleibt, wie sie war
@@ -182,5 +186,6 @@ function profileForm(p: SetupPanel, path: string, profile: Profile, set: (patch:
     ${profile.bar ? checkbox(profile.labels, (labels) => set({ labels }), tx(h, "setup.dash.labels")) : nothing}
     ${group(p, `${path}.sites`, tx(h, "setup.nav.sites"), pickList(p, sites, profile.sites, (v) => set({ sites: v }), false, GONE), tx(h, "setup.dash.sites_help"))}
     ${group(p, `${path}.start`, tx(h, "setup.dash.start"), pickList(p, items(BLOCKS), profile.start, (start) => set({ start }), true, GONE), tx(h, "setup.dash.start_help"))}
+    <button class="btn" @click=${() => p.goto("general")}><ha-icon icon="mdi:tune-variant"></ha-icon>${tx(h, "setup.dash.block.settings")}</button>
   `;
 }

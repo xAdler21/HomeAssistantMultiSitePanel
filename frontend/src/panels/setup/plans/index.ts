@@ -8,7 +8,7 @@ import type { MarkerEvent, MoveEvent, PlaceEvent } from "../../../cards/plan/vie
 import type { Issue } from "../../../shared/types.ts";
 import { apiError, uploadImage, type Plan, type PlanMarker, type PlansConfig } from "../../../shared/ws.ts";
 import { adoptStyles, checkbox, fieldAt } from "../energy/ui.ts";
-import { createRow, issueBadge, messages, select, textInput, type Option } from "../form.ts";
+import { choices, createRow, issueBadge, messages, select, textInput, editHead, type Option } from "../form.ts";
 import { iconInput } from "../icon-picker.ts";
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { entityName, suggestId } from "../logic.ts";
@@ -66,20 +66,18 @@ function planList(p: SetupPanel, cfg: PlansConfig, own: Issue[], i: number) {
     <p class="help">${tl(h, "setup.plans.intro")}</p>
     ${cfg.plans.length ? nothing : html`<p class="help">${tl(h, "setup.plans.empty")}</p>`}
     ${groupBySite(cfg, sites.map((x) => x.id)).map(
-      (g) => html`<div class="group">
-        <h3>${g.site ? sites.find((x) => x.id === g.site)?.name || g.site : tl(h, "setup.plans.no_site")}</h3>
-        <div class="list">
-          ${g.plans.map(
-            (k) => html`<div class="row ${k === i ? "selected" : ""}">
-              <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => choose(p, k)}>
-                <ha-icon icon="mdi:map-outline"></ha-icon>
-                <span class="grow">${unnamed(p, cfg.plans[k])}<small>${info(cfg.plans[k])}</small></span>
-                ${issueBadge(p, own.filter((x) => planIssue(cfg, x)?.plan === k))}
-              </button>
-            </div>`,
-          )}
-        </div>
-      </div>`,
+      (g) => html`<h3>${g.site ? sites.find((x) => x.id === g.site)?.name || g.site : tl(h, "setup.plans.no_site")}</h3>
+        ${choices(
+          g.plans.map((k) => ({
+            id: String(k),
+            label: unnamed(p, cfg.plans[k]),
+            icon: "mdi:map-outline",
+            note: info(cfg.plans[k]),
+            badge: issueBadge(p, own.filter((x) => planIssue(cfg, x)?.plan === k)),
+          })),
+          String(i),
+          (k) => choose(p, Number(k)),
+        )}`,
     )}
     ${createRow(p, tl(h, "setup.plans.new"), add)}
   </section>`;
@@ -123,12 +121,14 @@ function planForm(p: SetupPanel, cfg: PlansConfig, i: number, own: Issue[]) {
     choose(p, Math.max(0, i - 1));
   };
 
-  return html`<section class="card">
-    <div class="card-head">
-      <ha-icon icon="mdi:map-outline"></ha-icon>
-      <h2 class="grow">${unnamed(p, plan)}</h2>
-      ${asking ? nothing : html`<button class="btn danger" @click=${() => (p.confirm = `plan:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${tl(h, "setup.delete")}</button>`}
-    </div>
+  return html`<section class="card edit">
+    ${editHead(
+      p,
+      "mdi:map-outline",
+      unnamed(p, plan),
+      "",
+      asking ? nothing : html`<button class="btn danger" @click=${() => (p.confirm = `plan:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${tl(h, "setup.delete")}</button>`,
+    )}
     ${asking
       ? html`<div class="confirm" role="alert">
           <span class="grow">${tl(h, "setup.plans.delete_confirm", { name: plan.name || plan.id })}</span>

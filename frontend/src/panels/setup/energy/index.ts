@@ -8,7 +8,8 @@ import { iconButton, messages, pickList, select, textInput, type Option, type Pi
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { suggestId } from "../logic.ts";
 import {
-  childrenOf, isHeatingIssue, KIND_ICONS, KINDS, MEASUREMENTS, MEDIA, newNode, nodeIssue, PARTS, parentsOf, removeNode, renameNode, sensorMatches, setParents, tabOf, TABS,
+  childrenOf, isHeatingIssue, KIND_ICONS, kindsOf, MEASUREMENTS, MEDIA, newNode, nodeIssue, PARTS, parentsOf, produces, removeNode, renameNode, sensorKeys, sensorMatches, setHidden, setParents, suppliers, tabOf, TABS,
+  withSensors,
   type SensorKey, type Tab,
 } from "./logic.ts";
 import type { EnergyBoard } from "./board.ts";
@@ -109,6 +110,7 @@ function whiteboard(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
         group: n.kind === "group",
         icon: KIND_ICONS[n.kind] ?? "mdi:help-circle-outline",
         name: n.name || n.id,
+        hidden: !!n.hidden,
         caption: n.review ? te(h, "setup.energy.review_badge") : (value ?? (n.kind === "group" ? "" : siteName(n.site) || kindLabel(p, n.kind))),
         color: color(n),
         open: n.measurement === "none" || n.measurement === "planned",
@@ -119,7 +121,7 @@ function whiteboard(p: SetupPanel, cfg: EnergyConfig, own: Issue[]) {
     session: `${s.tab}:${s.arranged}`,
     nodes,
     // Kanten einer Gruppe zeigt der Rahmen
-    edges: cfg.edges.filter((e) => places[e.from] && places[e.to] && byId.get(e.from)?.kind !== "group").map((e) => ({ from: e.from, to: e.to, color: color(byId.get(e.from)) })),
+    edges: cfg.edges.filter((e) => places[e.from] && places[e.to] && byId.get(e.from)?.kind !== "group").map((e) => ({ from: e.from, to: e.to, color: color(byId.get(e.from)), hidden: !!(byId.get(e.from)?.hidden || byId.get(e.to)?.hidden) })),
     selected: s.picked,
     removeLabel: te(h, "setup.energy.disconnect"),
     onNudge: (to) => {
@@ -260,7 +262,8 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
     const base = kind === "group" ? setParents(cfg, node.id, own.length ? own : [...new Set(parents.flatMap((id) => parentsOf(cfg, id)))]) : cfg;
     edit(p, { ...base, nodes: base.nodes.map((n, j) => (j === i ? { ...n, kind } : n)) });
   };
-  const setSensor = (patch: Partial<EnergyNode["sensors"]>) => set({ sensors: { ...node.sensors, ...patch } });
+  const setSensor = (patch: Partial<EnergyNode["sensors"]>) => set(withSensors(node, patch));
+  const tab = tabOf(node.medium);
   const otherIds = cfg.nodes.filter((_, j) => j !== i).map((n) => n.id);
 
   const rename = (id: string) => {
@@ -302,23 +305,23 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
   const entities = Object.keys(h.states);
   const sensor = (k: SensorKey) => {
     const ids = s.all ? entities : entities.filter((id) => sensorMatches(id, h.states[id], k, node.medium));
+    const produced = k === "energy_out" && produces(node.kind);
     return fieldAt(
       at(`sensors.${k}`),
-      te(h, `setup.energy.sensor.${k}`),
+      te(h, produced ? "setup.energy.sensor.produced" : `setup.energy.sensor.${k}`),
       entitySelect(p, ids, node.sensors[k], (v) => setSensor({ [k]: v || null })),
-      te(h, `setup.energy.sensor_help.${k}`),
+      te(h, produced ? "setup.energy.sensor_help.produced" : `setup.energy.sensor_help.${k}`),
     );
   };
 
   const parents = parentsOf(cfg, node.id);
   const children = childrenOf(cfg, node.id);
   const grouped = (id: string) => cfg.nodes.some((n) => n.id === id && n.kind === "group");
-  const candidates: PickItem[] = cfg.nodes
-    .filter((n, j) => j !== i && n.id !== node.id)
+  const candidates: PickItem[] = suppliers(cfg, node)
     // höchstens eine Gruppe, und keine in einer anderen: mehr zeigt der Rahmen nicht
     .filter((n) => n.kind !== "group" || parents.includes(n.id) || (node.kind !== "group" && !parents.some(grouped)))
     .sort((a, b) => Number(b.medium === node.medium) - Number(a.medium === node.medium) || (a.name || a.id).localeCompare(b.name || b.id))
-    .map((n) => ({ id: n.id, label: n.name || n.id, icon: KIND_ICONS[n.kind], note: `${n.id} · ${mediumLabel(p, n.medium)}` }));
+    .map((n) => ({ id: n.id, label: n.name || n.id, icon: KIND_ICONS[n.kind], note: [kindLabel(p, n.kind), ...(n.medium === node.medium ? [] : [mediumLabel(p, n.medium)])].join(" · ") }));
   const jump = (id: string) => {
     const target = cfg.nodes.find((n) => n.id === id);
     if (target) s.tab = tabOf(target.medium);
@@ -341,31 +344,30 @@ function nodeForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
           <button class="btn" @click=${() => (p.confirm = null)}>${te(h, "common.cancel")}</button>
         </div>`
       : nothing}
+    ${checkbox(!node.hidden, (visible) => edit(p, setHidden(cfg, node.id, !visible)), te(h, "setup.energy.visible"), te(h, "setup.energy.visible_help"))}
     <div class="grid2">
       ${fieldAt(at("name"), te(h, "setup.energy.name"), textInput(node.name, changeName))}
       ${fieldAt(at("id"), te(h, "setup.energy.id"), commitInput(node.id, rename, te(h, "setup.energy.id")), te(h, "setup.energy.id_help"))}
-      ${fieldAt(at("medium"), te(h, "setup.energy.medium"), select(options(MEDIA, (m) => mediumLabel(p, m), node.medium), node.medium, (v) => set({ medium: v as Medium })))}
-      ${fieldAt(at("kind"), te(h, "setup.energy.kind"), select(options(KINDS, (k) => kindLabel(p, k), node.kind), node.kind, changeKind))}
+      ${TABS[tab].media.length > 1 || at("medium").length
+        ? fieldAt(at("medium"), te(h, "setup.energy.medium"), select(options<string>(TABS[tab].media, (m) => mediumLabel(p, m), node.medium), node.medium, (v) => set({ medium: v as Medium })))
+        : nothing}
+      ${fieldAt(at("kind"), te(h, "setup.energy.kind"), select(options(kindsOf(tab), (k) => kindLabel(p, k), node.kind), node.kind, changeKind))}
       ${fieldAt(at("site"), te(h, "setup.energy.site"), select(siteOptions, node.site ?? "", (v) => set({ site: v || null })), te(h, "setup.energy.site_help"))}
       ${fieldAt(at("floor"), te(h, "setup.energy.floor"), select(floorOptions, node.floor ?? "", (v) => set({ floor: v || null })), te(h, "setup.energy.floor_help"))}
     </div>
+    ${fieldAt(at("note"), te(h, "setup.energy.note"), textInput(node.note, (v) => set({ note: v || null }, key("note"))))}
+    ${checkbox(!node.review, (checked) => set({ review: !checked }), te(h, "setup.energy.reviewed"), te(h, "setup.energy.reviewed_help"))}
+
+    <h3>${te(h, "setup.energy.sensors")}</h3>
+    ${node.kind === "boiler" ? html`<p class="help">${te(h, "setup.energy.boiler_help")}</p>` : nothing}
+    <div class="grid2">${sensorKeys(node).map(sensor)}</div>
     ${fieldAt(
       at("measurement"),
       te(h, "setup.energy.measurement"),
       select(options(MEASUREMENTS, (m) => te(h, `setup.energy.measurement.${m}`), node.measurement), node.measurement, (v) => set({ measurement: v as EnergyNode["measurement"] })),
       te(h, "setup.energy.measurement_help"),
     )}
-    ${fieldAt(at("note"), te(h, "setup.energy.note"), textInput(node.note, (v) => set({ note: v || null }, key("note"))))}
-    ${checkbox(!node.review, (checked) => set({ review: !checked }), te(h, "setup.energy.reviewed"), te(h, "setup.energy.reviewed_help"))}
-
-    <h3>${te(h, "setup.energy.sensors")}</h3>
-    <div class="grid2">
-      ${sensor("power")}
-      ${sensor("energy_in")}
-      ${sensor("energy_out")}
-      ${node.kind === "battery" || node.sensors.soc ? sensor("soc") : nothing}
-    </div>
-    ${checkbox(!!node.sensors.power_invert, (power_invert) => setSensor({ power_invert }), te(h, "setup.energy.power_invert"), te(h, "setup.energy.power_invert_help"))}
+    ${node.medium !== "electricity" && !node.sensors.power_invert ? nothing : checkbox(!!node.sensors.power_invert, (power_invert) => setSensor({ power_invert }), te(h, "setup.energy.power_invert"), te(h, "setup.energy.power_invert_help"))}
     ${checkbox(s.all, (all) => ((s.all = all), p.requestUpdate()), te(h, "setup.energy.all_entities"), te(h, "setup.energy.all_entities_help"))}
 
     <h3>${te(h, "setup.energy.edges")}</h3>

@@ -2,7 +2,7 @@
 import { html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
 import type { Site } from "../../shared/types.ts";
-import { createLabel, createRow, field, group, iconButton, issueBadge, labelOptions, messages, pickList, select, textInput, type PickItem } from "./form.ts";
+import { choices, createLabel, createRow, editHead, field, group, iconButton, issueBadge, labelOptions, messages, pickList, select, textInput, type PickItem } from "./form.ts";
 import { renderGuide } from "./guide.ts";
 import { iconInput } from "./icon-picker.ts";
 import type { SetupPanel } from "./index.ts";
@@ -15,12 +15,6 @@ export function renderSites(p: SetupPanel) {
   const h = p.hass;
   const sites = p.draft.sites;
   const i = current(p);
-  const move = (k: number, d: number) => {
-    const next = [...sites];
-    [next[k], next[k + d]] = [next[k + d], next[k]];
-    p.edit({ ...p.draft, sites: next });
-    p.site = k + d;
-  };
   const add = (name: string) => {
     const site = { ...p.defaults!.sites[0], name, id: suggestId(name, p.draft.sites.map((s) => s.id)) };
     p.edit({ ...p.draft, sites: [...p.draft.sites, site] });
@@ -32,19 +26,17 @@ export function renderSites(p: SetupPanel) {
     <section class="card">
       <h2>${tx(h, "setup.sites.list")}</h2>
       ${sites.length ? nothing : html`<p class="help">${tx(h, "setup.sites.empty")}</p>`}
-      <div class="list">
-        ${sites.map(
-          (s, k) => html`<div class="row ${k === i ? "selected" : ""}">
-            <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => ((p.site = k), (p.confirm = null))}>
-              <ha-icon .icon=${s.icon || "mdi:home"}></ha-icon>
-              <span class="grow">${s.name || tx(h, "setup.sites.unnamed")}<small>${s.id}${s.draft ? ` · ${tx(h, "setup.sites.draft_badge")}` : ""}</small></span>
-              ${issueBadge(p, p.issues.filter((x) => siteIndex(x.path) === k))}
-            </button>
-            ${iconButton("mdi:arrow-up", tx(h, "setup.up"), () => move(k, -1), k === 0)}
-            ${iconButton("mdi:arrow-down", tx(h, "setup.down"), () => move(k, 1), k === sites.length - 1)}
-          </div>`,
-        )}
-      </div>
+      ${choices(
+        sites.map((s, k) => ({
+          id: String(k),
+          label: s.name || tx(h, "setup.sites.unnamed"),
+          icon: s.icon,
+          note: s.draft ? tx(h, "setup.sites.draft_badge") : undefined,
+          badge: issueBadge(p, p.issues.filter((x) => siteIndex(x.path) === k)),
+        })),
+        String(i),
+        (k) => ((p.site = Number(k)), (p.confirm = null)),
+      )}
       ${createRow(p, tx(h, "setup.sites.new"), add)}
     </section>
     ${i >= 0 ? siteForm(p, i) : nothing}
@@ -102,13 +94,24 @@ function siteForm(p: SetupPanel, i: number) {
     p.confirm = null;
   };
   const asking = p.confirm === `site:${i}`;
+  const move = (d: number) => {
+    const next = [...p.draft.sites];
+    [next[i], next[i + d]] = [next[i + d], next[i]];
+    p.edit({ ...p.draft, sites: next });
+    p.site = i + d;
+    p.confirm = null;
+  };
 
-  return html`<section class="card">
-    <div class="card-head">
-      <ha-icon .icon=${site.icon || "mdi:home"}></ha-icon>
-      <h2 class="grow">${site.name || tx(h, "setup.sites.unnamed")}</h2>
-      ${asking ? nothing : html`<button class="btn danger" @click=${() => (p.confirm = `site:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${tx(h, "setup.delete")}</button>`}
-    </div>
+  return html`<section class="card edit">
+    ${editHead(
+      p,
+      site.icon || "mdi:home",
+      site.name || tx(h, "setup.sites.unnamed"),
+      "",
+      html`${iconButton("mdi:arrow-left", tx(h, "setup.sites.earlier"), () => move(-1), i === 0)}
+        ${iconButton("mdi:arrow-right", tx(h, "setup.sites.later"), () => move(1), i === p.draft.sites.length - 1)}
+        ${asking ? nothing : html`<button class="btn danger" @click=${() => (p.confirm = `site:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${tx(h, "setup.delete")}</button>`}`,
+    )}
     ${asking
       ? html`<div class="confirm" role="alert">
           <span class="grow">${tx(h, "setup.sites.delete_confirm", { name: site.name || site.id })}</span>

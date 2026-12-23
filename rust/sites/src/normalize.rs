@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use msp_common::Issue;
 
 use crate::model::{
-    Dashboard, PAGES, START_BLOCKS, SiteMode, SitesConfig, default_areas_title, default_domains,
-    default_icon, default_pages,
+    Dashboard, OFF_ACTIONS, PAGES, PANIC_ACTIONS, START_BLOCKS, SiteMode, SitesConfig,
+    default_areas_title, default_domains, default_icon, default_pages,
 };
 
 /// Normalisiert die Konfiguration. Hinweise der Stufe `error` verhindern das Speichern.
@@ -107,6 +107,22 @@ pub fn normalize(mut config: SitesConfig) -> (SitesConfig, Vec<Issue>) {
         general.domains = default_domains();
         let msg = "Keine Domains angegeben: es gelten die Standard-Domains";
         issues.push(Issue::warning("default_domains", "general.domains", msg));
+    }
+    for (key, list, known) in [
+        ("panic", &mut general.panic, &PANIC_ACTIONS[..]),
+        ("all_off", &mut general.all_off, &OFF_ACTIONS[..]),
+    ] {
+        unique(list);
+        for entry in
+            (list.iter()).filter(|e| !e.starts_with("script.") && !known.contains(&e.as_str()))
+        {
+            let msg = format!("„{entry}“ gibt es nicht");
+            issues.push(Issue::warning(
+                "unknown_entry",
+                format!("general.{key}"),
+                msg,
+            ));
+        }
     }
     dashboards(&mut config.dashboards, &ids, &mut issues);
     (config, issues)
@@ -357,6 +373,22 @@ mod tests {
         let (c, issues) = run(json!({"general": {"domains": [" light "]}}));
         assert!(issues.is_empty());
         assert_eq!(c.general.domains, ["light"]);
+    }
+
+    #[test]
+    fn buttons() {
+        let (c, issues) = run(json!({}));
+        assert!(issues.is_empty());
+        assert_eq!(c.general.panic, ["lights_on"]);
+        assert_eq!(c.general.all_off, ["lights_off"]);
+        let (c, issues) = run(json!({"general": {
+            "panic": [" lights_on ", "lights_on", "script.alarm", "lights_off"], "all_off": []}}));
+        assert_eq!(c.general.panic, ["lights_on", "script.alarm", "lights_off"]);
+        assert!(c.general.all_off.is_empty()); // abgewählt bleibt abgewählt
+        assert_eq!(
+            codes(&issues),
+            [("unknown_entry", "general.panic", Level::Warning)]
+        );
     }
 
     #[test]

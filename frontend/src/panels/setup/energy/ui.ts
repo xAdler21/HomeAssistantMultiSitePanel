@@ -63,6 +63,29 @@ export const extraStyles = css`
     border: 1px solid var(--divider-color);
     border-radius: var(--ha-border-radius-md, 8px);
   }
+  .fold {
+    padding-bottom: 8px;
+  }
+  .fold summary {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-height: 32px;
+    cursor: pointer;
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
+  .fold summary::before {
+    content: "›";
+    width: 10px;
+    transition: transform 0.15s;
+  }
+  .fold[open] summary::before {
+    transform: rotate(90deg);
+  }
+  .fold summary small {
+    color: var(--secondary-text-color);
+    font-weight: normal;
+  }
   .sub .card-head {
     margin-bottom: 4px;
   }

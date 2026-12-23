@@ -59,6 +59,38 @@ export const PARTS: Record<Tab, readonly (readonly [key: "grid" | "meter" | "pv"
   ],
 };
 
+/** Arten, die auf einem Reiter Sinn ergeben */
+export const kindsOf = (tab: Tab): string[] => KINDS.filter((k) => k === "building" || k === "group" || (tab === "electricity" && k === "generator") || PARTS[tab].some(([, kind]) => kind === k));
+
+/** Wer etwas erzeugt, hat einen Zähler für das Erzeugte und keinen für Verbrauch */
+export const produces = (kind: string): boolean => kind === "pv" || kind === "generator" || kind === "boiler";
+
+/** Sensoren, die zu Art und Medium passen: Einspeisung gibt es nur bei Strom. Eingetragenes bleibt sichtbar. */
+export function sensorKeys({ kind, medium, sensors }: Pick<EnergyNode, "kind" | "medium" | "sensors">): SensorKey[] {
+  const fits: Record<SensorKey, boolean> = {
+    power: true,
+    energy_in: !produces(kind),
+    energy_out: produces(kind) || (medium === "electricity" && kind !== "consumer"),
+    soc: kind === "battery",
+  };
+  return SENSOR_KEYS.filter((k) => fits[k] || sensors[k]);
+}
+
+/** Sensoren ändern; „Messung“ folgt: mit dem ersten Sensor „vollständig“, ohne Sensoren wieder „ohne Messung“. */
+export function withSensors(node: EnergyNode, patch: Partial<EnergyNode["sensors"]>): Partial<EnergyNode> {
+  const sensors = { ...node.sensors, ...patch };
+  const [had, has] = [node.sensors, sensors].map((s) => SENSOR_KEYS.some((k) => s[k]));
+  const { measurement } = node;
+  return { sensors, measurement: !had && has && measurement === "none" ? "full" : had && !has && measurement === "full" ? "none" : measurement };
+}
+
+/** Wovon ein Knoten versorgt werden kann: vom selben Reiter, ein Kessel auch von Strom (Heizstab, Wärmepumpe). */
+export const suppliers = (cfg: EnergyConfig, node: EnergyNode): EnergyNode[] => {
+  const parents = parentsOf(cfg, node.id);
+  const fits = (n: EnergyNode) => tabOf(n.medium) === tabOf(node.medium) || (node.kind === "boiler" && n.medium === "electricity");
+  return cfg.nodes.filter((n) => n.id !== node.id && (fits(n) || parents.includes(n.id)));
+};
+
 export const emptyEnergy = (): EnergyConfig => ({ nodes: [], edges: [], heating_systems: [] });
 
 /** Neuer Knoten in der Form, die energy_normalize liefert (sonst gälte er nach dem Speichern als geändert). */
@@ -108,6 +140,14 @@ export function removeNode(cfg: EnergyConfig, index: number): EnergyConfig {
     cfg = childrenOf(cfg, id).filter((child) => !wired(child)).reduce((c, child) => setParents(c, child, [...parentsOf(c, child), ...parents]), cfg);
   }
   return { ...cfg, nodes: cfg.nodes.filter((_, k) => k !== index), edges: drop ? cfg.edges.filter((e) => e.from !== id && e.to !== id) : cfg.edges };
+}
+
+/** Aus den Dashboards ausblenden oder wieder zeigen; ein Rahmen nimmt seine Mitglieder mit. */
+export function setHidden(cfg: EnergyConfig, id: string, hidden: boolean): EnergyConfig {
+  const frame = cfg.nodes.some((n) => n.id === id && n.kind === "group");
+  const all = new Set([id, ...(frame ? childrenOf(cfg, id) : [])]);
+  // undefined: Der Kern speichert nur „ausgeblendet“
+  return { ...cfg, nodes: cfg.nodes.map((n) => (all.has(n.id) ? { ...n, hidden: hidden || undefined } : n)) };
 }
 
 export const parentsOf = (cfg: EnergyConfig, id: string): string[] => [...new Set(cfg.edges.filter((e) => e.to === id).map((e) => e.from))];

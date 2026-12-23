@@ -84,10 +84,20 @@ pub struct Energy {
     pub heating_systems: Vec<HeatingSystem>,
 }
 
+impl Energy {
+    /// Heizanlagen, deren Kessel nicht ausgeblendet ist
+    fn shown_systems(&self) -> impl Iterator<Item = &HeatingSystem> {
+        (self.heating_systems.iter()).filter(|h| self.nodes.iter().any(|n| n.id == h.node))
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct EnergyNode {
+    pub id: String,
     pub medium: String,
+    /// eingerichtet, aber nicht zur Anzeige
+    pub hidden: bool,
     pub sensors: Sensors,
 }
 
@@ -103,6 +113,17 @@ pub struct Sensors {
 #[serde(default)]
 pub struct HeatingSystem {
     pub id: String,
+    pub name: String,
+    pub node: String,
+    pub template: String,
+    pub mapping: BTreeMap<String, String>,
+    pub circuits: Vec<HeatingCircuit>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct HeatingCircuit {
+    pub mapping: BTreeMap<String, String>,
 }
 
 /// navbar-card als schwebende, durchscheinende Leiste: flach, rund, die offene Seite als farbige Pille.
@@ -119,7 +140,7 @@ const NAVBAR_STYLES: &str = "\
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 8%, transparent), 0 2px 12px rgba(0, 0, 0, 0.22) !important;
 }
 .navbar.mobile .navbar-card {
-  width: calc(100% - 24px) !important;
+  width: calc(100% - 56px) !important;
   max-width: 440px;
   margin-bottom: max(10px, calc(var(--safe-area-inset-bottom, 0px) - 8px)) !important;
 }
@@ -147,7 +168,10 @@ struct Texts {
     floors: &'static str,
     power: &'static str,
     energy: &'static str,
+    temperatures: &'static str,
+    running: &'static str,
     plan: &'static str,
+    outdoor: &'static str,
     /// Start-View ohne Standorte, für Admins mit dem Namen des Panels in der Seitenleiste (const.py)
     no_sites_admin: &'static str,
     no_sites: &'static str,
@@ -169,7 +193,10 @@ const DE: Texts = Texts {
     floors: "Gebäude und Etagen",
     power: "Leistung",
     energy: "Energie",
+    temperatures: "Temperaturen",
+    running: "Laufzeiten",
     plan: "Lageplan",
+    outdoor: "Außentemperatur",
     no_sites_admin: "Noch keine Standorte eingerichtet – Einrichtung über **Multi-Site** in der Seitenleiste.",
     no_sites: "Hier gibt es noch nichts zu sehen. Ein Administrator muss zuerst Standorte einrichten.",
 };
@@ -190,7 +217,10 @@ const EN: Texts = Texts {
     floors: "Buildings and floors",
     power: "Power",
     energy: "Energy",
+    temperatures: "Temperatures",
+    running: "Running times",
     plan: "Floor plan",
+    outdoor: "Outdoor temperature",
     no_sites_admin: "No sites set up yet – set them up via **Multi-Site** in the sidebar.",
     no_sites: "There is nothing to see here yet. An administrator has to set up sites first.",
 };
@@ -202,9 +232,21 @@ const HEAT_MEDIA: [&str; 4] = ["heat", "gas", "oil", "wood"];
 const ACCESS_CLASSES: [&str; 5] = ["door", "garage", "garage_door", "gate", "opening"];
 /// Domains der Hinweise auf der Startseite (offene Türen, Tore, Schlösser, Abdeckungen)
 const ALERT_DOMAINS: [&str; 3] = ["lock", "cover", "binary_sensor"];
+/// Rollläden und Verwandte: nur sie öffnet der Panik-Knopf, keine Tore und Türen
+const BLIND_CLASSES: [&str; 4] = ["blind", "curtain", "shade", "shutter"];
 
 /// Erzeugt die Lovelace-Dashboard-Konfiguration `{"views": [...]}`.
 pub fn generate(input: &StrategyInput) -> Value {
+    if let Some(energy) = &input.energy
+        && energy.nodes.iter().any(|n| n.hidden)
+    {
+        let mut input = input.clone();
+        let mut energy = energy.clone();
+        // die Heizanlagen bleiben (`heating_devices`); gezeigt werden nur die mit Knoten (`Energy::shown_systems`)
+        energy.nodes.retain(|n| !n.hidden);
+        input.energy = Some(energy);
+        return generate(&input);
+    }
     // Entwürfe (aus 0.4 `entwurf`) zeigt nur das Einrichtungs-Panel, wie in 0.4
     let is_draft = |s: &Site| s.extra.get("draft") == Some(&Value::Bool(true));
     if input.config.sites.iter().any(is_draft) {
@@ -375,6 +417,16 @@ impl<'a> Gen<'a> {
             views.push(view);
         }
         if self.input.options.navbar && self.profile.bar {
+            // Am Handy fehlen die Reiter: was nicht in der Leiste steht, bekommt den Zurück-Pfeil von HA. Der geht im
+            // Verlauf zurück; `back_path` ersetzte den Eintrag nur und führte vom Standort noch einmal zum Standort.
+            if self.input.device == Device::Phone {
+                for view in &mut views {
+                    if !routes.iter().any(|r| r["url"] == view["path"]) {
+                        view["subview"] = json!(true);
+                        view.as_object_mut().expect("Objekt").remove("back_path");
+                    }
+                }
+            }
             self.add_navbar(&mut views, routes);
         }
         json!({ "views": views })
@@ -415,12 +467,133 @@ impl<'a> Gen<'a> {
 
     fn start(&self) -> Value {
         let blocks = &self.profile.start;
-        let sections = blocks.iter().flat_map(|b| self.start_block(b)).collect();
+        let mut sections: Vec<Value> = Vec::new();
+        let mut row = false;
+        for block in blocks {
+            // Knöpfe und Außentemperatur hintereinander teilen sich eine Sektion und stehen nebeneinander
+            if let Some(card) = self.button(block) {
+                match sections.last_mut().filter(|_| row) {
+                    Some(last) => last["cards"].as_array_mut().expect("Karten").push(card),
+                    None => sections.push(section(vec![card])),
+                }
+                row = true;
+            } else {
+                let found = self.start_block(block);
+                row &= found.is_empty();
+                sections.extend(found);
+            }
+        }
         let mut start = view("start", self.t.start, sections);
         if blocks.iter().any(|b| b == "greeting") {
             start["header"] = json!({"card": {"type": "markdown", "text_only": true, "content": format!("## {}", self.t.welcome)}});
         }
         start
+    }
+
+    /// Kleiner Abschnitt der Startseite: eine Karte in halber Breite
+    fn button(&self, block: &str) -> Option<Value> {
+        let general = &self.input.config.general;
+        let (kind, options) = match block {
+            "outdoor" => {
+                let entity = general
+                    .outdoor_temperature
+                    .as_ref()
+                    .filter(|e| !e.is_empty())?;
+                return Some(json!({"type": "tile", "entity": entity, "name": self.t.outdoor}));
+            }
+            "panic" => ("panic", &general.panic),
+            "all_off" => ("all_off", &general.all_off),
+            _ => return None,
+        };
+        let calls: Vec<Value> = options.iter().filter_map(|o| self.call(o)).collect();
+        (!calls.is_empty())
+            .then(|| json!({"type": "custom:multisite-action-card", "kind": kind, "calls": calls}))
+    }
+
+    /// Aktion eines Knopfs mit ihren Entitäten: die der gezeigten Standorte, die der Benutzer sehen darf. Zeigt das
+    /// Dashboard alle Standorte, kommt dazu, was keinen Raum hat; Schalter nicht, dort hängt oft Technik dran.
+    fn call(&self, option: &str) -> Option<Value> {
+        let (action, domain) = match option {
+            "lights_on" => ("light.turn_on", "light"),
+            "sirens_on" => ("siren.turn_on", "siren"),
+            "covers_open" => ("cover.open_cover", "cover"),
+            "locks_lock" => ("lock.lock", "lock"),
+            "lights_off" => ("light.turn_off", "light"),
+            "switches_off" => ("switch.turn_off", "switch"),
+            "fans_off" => ("fan.turn_off", "fan"),
+            "media_off" => ("media_player.turn_off", "media_player"),
+            "sirens_off" => ("siren.turn_off", "siren"),
+            script => {
+                let entities = &self.input.registry.entities;
+                let found =
+                    script.starts_with("script.") && entities.iter().any(|e| e.entity_id == script);
+                return found.then(|| json!({"action": "script.turn_on", "entity_id": [script]}));
+            }
+        };
+        let user = &self.input.user.id;
+        let loose = self.profile.sites.is_empty() && domain != "switch";
+        let heating = self.heating_parts();
+        let entities: Vec<&str> = (self.of_domains(&[domain]).into_iter())
+            .filter(|e| {
+                let area = self.input.registry.entity_area(e);
+                let sites = area.map_or(Vec::new(), |a| self.sites_of(a));
+                let users = self.users_of(area);
+                (loose || sites.iter().any(|s| self.shows(&s.id)))
+                    && (users.is_empty() || users.contains(user))
+                    && !(domain == "switch"
+                        && (heating.contains(e.entity_id.as_str())
+                            || (e.device_id.as_deref()).is_some_and(|d| heating.contains(d))))
+                    && (domain != "cover"
+                        || (e.device_class.as_deref()).is_some_and(|c| BLIND_CLASSES.contains(&c)))
+            })
+            .map(|e| e.entity_id.as_str())
+            .collect();
+        (!entities.is_empty()).then(|| json!({"action": action, "entity_id": entities}))
+    }
+
+    /// Entitäten und Geräte der Heizanlagen, auch der ausgeblendeten: „Alles aus“ schaltet dort weder Pumpen noch
+    /// Heizbetrieb ab. Bei EMS-ESP gehören alle Geräte am Gateway dazu, auch Module ohne zugeordneten Wert; das Gateway
+    /// ist das mit den meisten zugeordneten Werten (wie `emsEntities` der Karte), ein fremder Fühler zählt nicht.
+    fn heating_parts(&self) -> BTreeSet<&'a str> {
+        let registry = &self.input.registry;
+        let mut out = BTreeSet::new();
+        for h in (self.input.energy.iter()).flat_map(|e| &e.heating_systems) {
+            let ids: BTreeSet<&str> = (h.mapping.values())
+                .chain(h.circuits.iter().flat_map(|c| c.mapping.values()))
+                .map(String::as_str)
+                .collect();
+            let devices: Vec<&str> = (registry.entities.iter())
+                .filter(|e| ids.contains(e.entity_id.as_str()))
+                .filter_map(|e| e.device_id.as_deref())
+                .collect();
+            if h.template == "ems_esp" {
+                let hub = |id: &'a str| {
+                    (registry.device(id).and_then(|d| d.via_device_id.as_deref())).unwrap_or(id)
+                };
+                let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+                for id in &devices {
+                    *count.entry(hub(id)).or_default() += 1;
+                }
+                let most = count.values().max().copied();
+                out.extend(
+                    (registry.devices.iter())
+                        .map(|d| d.id.as_str())
+                        .filter(|id| count.get(hub(id)).is_some_and(|n| Some(*n) == most)),
+                );
+            }
+            out.extend(ids);
+            out.extend(devices);
+        }
+        out
+    }
+
+    /// Standorte, zu denen ein Bereich gehört
+    fn sites_of(&self, area: &str) -> Vec<&'a Site> {
+        (self.input.config.sites.iter())
+            .filter(|s| {
+                (self.resolved.get(&s.id)).is_some_and(|r| r.areas.iter().any(|a| a == area))
+            })
+            .collect()
     }
 
     /// Sektionen eines Abschnitts der Startseite (`msp_sites::model::START_BLOCKS`)
@@ -547,7 +720,7 @@ impl<'a> Gen<'a> {
             .filter(|s| self.shows(&s.id))
             .filter_map(|s| {
                 let mut cards: Vec<Value> = (self.resolved.get(&s.id)?.areas.iter())
-                    .flat_map(|a| self.area_cards(&entities, a, true))
+                    .flat_map(|a| self.area_cards(&entities, a, true, Vec::new()))
                     .collect();
                 if cards.is_empty() {
                     return None;
@@ -614,7 +787,7 @@ impl<'a> Gen<'a> {
                 let mut outside: Vec<Value> = r
                     .extra_areas
                     .iter()
-                    .flat_map(|a| self.area_cards(&self.listed, a, true))
+                    .flat_map(|a| self.area_cards(&self.listed, a, true, self.badges(a)))
                     .collect();
                 if !outside.is_empty() {
                     outside.insert(0, heading(&site.areas_title, None, false));
@@ -671,18 +844,57 @@ impl<'a> Gen<'a> {
         (!cards.is_empty()).then(|| titled(self.t.plan, cards))
     }
 
-    /// Überschrift (Bereichsname) und Tiles eines Bereichs; leer, wenn er keine dieser Entitäten hat.
+    /// Temperatur und Luftfeuchte eines Bereichs für seine Überschrift: der in HA beim Bereich gewählte Sensor, sonst
+    /// der einzige passende im Raum. Farben wie in HAs Bereichs-Ansicht.
+    fn badges(&self, area_id: &str) -> Vec<Value> {
+        let registry = &self.input.registry;
+        let area = registry.areas.iter().find(|a| a.area_id == area_id);
+        let chosen = |id: Option<&'a String>| {
+            id.filter(|id| registry.entities.iter().any(|e| &e.entity_id == *id))
+        };
+        let hide = &self.input.config.general.hide_label;
+        [
+            (
+                "temperature",
+                area.and_then(|a| chosen(a.temperature_entity_id.as_ref())),
+                "red",
+            ),
+            (
+                "humidity",
+                area.and_then(|a| chosen(a.humidity_entity_id.as_ref())),
+                "indigo",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(class, chosen, color)| {
+            let entity = chosen.or_else(|| {
+                let mut found = registry.entities.iter().filter(|e| {
+                    domain(e) == "sensor"
+                        && e.device_class.as_deref() == Some(class)
+                        && shown(e, hide)
+                        && registry.entity_area(e) == Some(area_id)
+                });
+                let only = found.next()?;
+                found.next().is_none().then_some(&only.entity_id)
+            })?;
+            Some(json!({"type": "entity", "entity": entity, "color": color}))
+        })
+        .collect()
+    }
+
+    /// Überschrift (Bereichsname) und Tiles eines Bereichs; leer, wenn er weder Entitäten noch `badges` hat.
     fn area_cards(
         &self,
         entities: &[(&EntityEntry, Option<&str>)],
         area_id: &str,
         subtitle: bool,
+        badges: Vec<Value>,
     ) -> Vec<Value> {
         let tiles: Vec<Value> = (entities.iter())
             .filter(|(_, a)| *a == Some(area_id))
             .map(|(e, _)| tile(e))
             .collect();
-        if tiles.is_empty() {
+        if tiles.is_empty() && badges.is_empty() {
             return tiles;
         }
         let area = self
@@ -697,27 +909,26 @@ impl<'a> Gen<'a> {
             area.and_then(|a| a.icon.as_deref()),
             subtitle,
         )];
+        if !badges.is_empty() {
+            cards[0]["badges"] = json!(badges);
+        }
         cards.extend(tiles);
         cards
     }
 
     fn area_section(&self, area_id: &str) -> Option<Value> {
-        let cards = self.area_cards(&self.listed, area_id, false);
+        let cards = self.area_cards(&self.listed, area_id, false, self.badges(area_id));
         (!cards.is_empty()).then(|| section(cards))
     }
 
     /// Gehört der Bereich zu einem Standort dieses Dashboards (oder zu gar keinem)?
     fn in_scope(&self, area: Option<&str>) -> bool {
         let Some(area) = area else { return true };
-        let mut sites = (self.input.config.sites.iter())
-            .filter(|s| {
-                (self.resolved.get(&s.id)).is_some_and(|r| r.areas.iter().any(|a| a == area))
-            })
-            .peekable();
-        if sites.peek().is_none() {
+        let sites = self.sites_of(area);
+        if sites.is_empty() {
             return self.profile.sites.is_empty() || !self.drafts.contains(area);
         }
-        sites.any(|s| self.shows(&s.id))
+        sites.iter().any(|s| self.shows(&s.id))
     }
 
     /// Benutzer, die einen Bereich sehen dürfen; leer = alle (Bereich ohne Standort oder in einem
@@ -725,19 +936,13 @@ impl<'a> Gen<'a> {
     fn users_of(&self, area: Option<&str>) -> Vec<String> {
         let mut users: Vec<String> = Vec::new();
         let Some(area) = area else { return users };
-        for site in &self.input.config.sites {
-            if self
-                .resolved
-                .get(&site.id)
-                .is_some_and(|r| r.areas.iter().any(|a| a == area))
-            {
-                if site.users.is_empty() {
-                    return Vec::new();
-                }
-                for user in &site.users {
-                    if !users.contains(user) {
-                        users.push(user.clone());
-                    }
+        for site in self.sites_of(area) {
+            if site.users.is_empty() {
+                return Vec::new();
+            }
+            for user in &site.users {
+                if !users.contains(user) {
+                    users.push(user.clone());
                 }
             }
         }
@@ -762,8 +967,46 @@ impl<'a> Gen<'a> {
             .filter(|m| has_medium(energy, &[m]))
             .map(|m| balance_card(m));
         sections.push(section(balances.collect()));
+        sections.extend((energy.shown_systems()).flat_map(|h| self.heating_graphs(h)));
         sections.extend(self.graphs(energy, &HEAT_MEDIA));
         view("waerme", self.t.heat, sections)
+    }
+
+    /// Verlauf einer Heizanlage: ihre Temperaturen (auch Kachelofen und Puffer) und wann Brenner und Pumpen liefen
+    fn heating_graphs(&self, h: &HeatingSystem) -> Option<Value> {
+        let values = || {
+            (h.mapping.iter())
+                .chain(h.circuits.iter().flat_map(|c| &c.mapping))
+                .map(|(key, id)| (key.as_str(), id.as_str()))
+        };
+        let pick = |domains: &[&str], wanted: &dyn Fn(&str) -> bool| {
+            let mut ids: Vec<&str> = Vec::new();
+            for (key, id) in values() {
+                let fits = (id.split_once('.')).is_some_and(|(d, _)| domains.contains(&d));
+                if fits && wanted(key) && !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            ids
+        };
+        let temperatures = pick(&["sensor"], &|k| {
+            k.ends_with("temp") || k.starts_with("source.buffer_")
+        });
+        // keine Schalter: Antippen des Namens öffnet in dieser HA-Karte den Dialog zum Umschalten, am Schloss der
+        // Heizungskarte vorbei
+        let running = pick(&["binary_sensor"], &|k| {
+            k.ends_with("burner") || k.ends_with("pump")
+        });
+        let mut cards = Vec::new();
+        if !temperatures.is_empty() {
+            cards.push(json!({"type": "statistics-graph", "title": self.t.temperatures, "entities": temperatures,
+                "stat_types": ["mean"], "chart_type": "line", "period": "hour", "days_to_show": 7}));
+        }
+        if !running.is_empty() {
+            cards.push(json!({"type": "history-graph", "title": self.t.running, "entities": running, "hours_to_show": 24}));
+        }
+        let name = if h.name.is_empty() { &h.id } else { &h.name };
+        (!cards.is_empty()).then(|| titled(name, cards))
     }
 
     /// Native `statistics-graph`-Karten für die Leistungs- und Energiesensoren der Knoten dieser Medien.
@@ -791,7 +1034,7 @@ impl<'a> Gen<'a> {
 
 /// Je Heizanlage eine Sektion mit ihrer Karte
 fn heating_sections(energy: &Energy) -> Vec<Value> {
-    (energy.heating_systems.iter())
+    (energy.shown_systems())
         .map(|h| {
             section(vec![
                 json!({"type": "custom:multisite-heating-card", "system": h.id}),

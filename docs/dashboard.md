@@ -33,10 +33,10 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
 | `orte` | alle `multisite-site-card` |
 | `alle-lichter`, `alle-zugaenge` | nur wenn das Profil sie nennt: je Standort eine Sektion, darin je Bereich die Lichter bzw. die Schlösser sowie `cover`/`binary_sensor` mit `device_class` `door`, `garage`, `garage_door`, `gate`, `opening`. Bereiche außerhalb aller Standorte fehlen |
 | `<site>` | `floors`: „Wichtig“ (Label `important_label` in den Bereichen des Standorts), „Gebäude und Etagen“ (`multisite-floor-card` je Etage), eine Sektion `areas_title` mit je zusätzlichem Bereich (`extra_areas`: ohne die Bereiche der eigenen Etagen) einer Unterüberschrift. `direct`: je Bereich eine Sektion mit Überschrift |
-| `<site>-<floor>` | Subview (`subview: true`, `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift |
+| `<site>-<floor>` | Subview (`subview: true`, am PC `back_path: <site>`), je Bereich der Etage eine Sektion mit Überschrift und den Badges Temperatur und Luftfeuchte |
 | Lagepläne | Sektion „Lageplan“ (`multisite-plan-card` je Plan) am Ende des Standort-Views, bei `floor` einer Etage des Standorts (Modus `floors`) am Ende von deren Subview; ohne Entwürfe, Pläne ohne Bild und Pläne ohne Standort |
 | `strom` | nur wenn `energy` Knoten mit `medium: electricity` hat: Flusskarte, Bilanzkarte, Verläufe |
-| `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe |
+| `waerme` | nur wenn `energy` Knoten mit `heat`, `gas`, `oil` oder `wood` hat: Heizungskarte je Anlage, Bilanzkarten (Wärme, dann je vorhandenem Brennstoff), Verläufe der Zähler, je Anlage die Temperaturen (7 Tage) und die Laufzeiten von Brenner und Pumpen (24 h) |
 
 ### Dashboards und Profile
 
@@ -51,7 +51,22 @@ Alle Views sind `type: sections` mit Sektionen `type: grid` (keine `max_columns`
   zeigen immer die ganze Topologie. Geräte in Bereichen ohne Standort bleiben auf der Startseite, die
   von Entwürfen nicht.
 - `start`: `greeting` (immer im Kopf, egal an welcher Stelle), `weather`, `sites`, `favorites`, `alerts`, `electricity` (Flusskarte), `heat` (Heizungskarten),
-  `plans` (alle Lagepläne).
+  `plans` (alle Lagepläne), `outdoor` (Tile `general.outdoor_temperature`), `panic` und `all_off`
+  (`multisite-action-card`). Die drei letzten stehen in halber Breite nebeneinander, wenn sie aufeinander folgen.
+- Am Handy mit Leiste ist jeder View, der nicht in der Leiste steht, ein Subview ohne `back_path`: Der Pfeil von HA geht
+  im Verlauf zurück. Mit `back_path` ersetzte er den Eintrag nur und führte vom Standort noch einmal zum Standort. Dafür
+  schreiben die Karten wie HA `from` in den Verlauf (`navigate()` in `src/cards/model.ts`).
+- Badges eines Raums: der in HA beim Bereich gewählte Sensor (`temperature_entity_id`, `humidity_entity_id`), sonst der
+  einzige mit dieser `device_class` im Raum.
+- Ausgeblendete Energieknoten (`hidden`) und ihre Heizanlagen fehlen in allen Views.
+
+**Panik und Alles aus:** `{"type": "custom:multisite-action-card", "kind": "panic" | "all_off", "calls": [{"action",
+"entity_id": […]}]}`. Die Strategie rechnet die Entitäten aus `general.panic` und `general.all_off`: Geräte der gezeigten
+Standorte, die der Benutzer sehen darf; zeigt das Dashboard alle Standorte, auch die ohne Raum. Ausnahmen: das Label
+`hide_label`, Schalter ohne Raum, zugeordnete Schalter der Heizanlagen und alle an deren Geräten (bei EMS-ESP alle am
+Gateway, auch bei ausgeblendetem Kessel), `cover` außer Rollläden und Jalousien. Die Karte lässt beim Auslösen weg, was nicht erreichbar ist oder die Funktion nicht hat
+(`supported_features`), denn HA lehnt sonst den ganzen Aufruf ab. Schlägt einer der Aufrufe fehl, laufen die anderen
+trotzdem und die Karte meldet es.
 - Ein Knopf der Leiste zu einem Standort fehlt bei Benutzern, die den Standort nicht sehen.
 
 **Ohne Standorte** (auch wenn es nur Entwürfe gibt) steht im View `start` an der Stelle der Standorte eine
@@ -111,14 +126,15 @@ Sektion, ein leerer Standort-View bleibt bestehen.
 |---|---|---|
 | View | `{"type": "sections", "path", "title", "sections", "visible"?, "subview"?, "back_path"?, "header"?}` | `data/lovelace/config/view.ts`; `back_path` relativ, `navigate()` löst ihn wie `pushState` auf |
 | Sektion | `{"type": "grid", "cards": [...]}` | `data/lovelace/config/section.ts` (`title` an der Sektion ist abgekündigt → `heading`) |
-| Überschrift | `{"type": "heading", "heading", "icon"?, "heading_style": "subtitle"?}` | Standardstil `title` |
-| Tile | `{"type": "tile", "entity"}` | 2026.11: `name`, `state_content`; ab 2026.12 zusätzlich `primary`/`secondary` (die alten Felder sind abgekündigt, gehen aber weiter). Wir setzen keines davon. |
+| Überschrift | `{"type": "heading", "heading", "icon"?, "heading_style": "subtitle"?, "badges"?: [{"type": "entity", "entity", "color"}]}` | Standardstil `title` |
+| Tile | `{"type": "tile", "entity"}` | 2026.11: `name`, `state_content`; ab 2026.12 zusätzlich `primary`/`secondary` (die alten Felder sind abgekündigt, gehen aber weiter). Wir setzen nur `name` bei der Außentemperatur der Startseite. |
 | Wetter | `{"type": "weather-forecast", "entity", "forecast_type": "daily"}` | |
 | Begrüßung | View-`header.card`: `{"type": "markdown", "text_only": true, "content": "## Hallo {{ user }}"}` | wie die HA-Strategie `home` |
 | Hinweise | `{"type": "entity-filter", "entities": [{"entity", "conditions"}], "show_empty": false, "card": {"type": "entities", "title"}}` | `entities` darf nicht leer sein, darum nur mit Kandidaten |
 | Reparaturen | `{"type": "repairs", "hide_empty": true, "tap_action"}` | ab 2026.11 |
 | Verlauf Leistung | `{"type": "statistics-graph", "entities", "stat_types": ["mean"], "chart_type": "line", "period": "5minute", "days_to_show": 1}` | Sensoren `sensors.power` der Knoten |
 | Verlauf Energie | `{"type": "statistics-graph", "entities", "stat_types": ["change"], "chart_type": "bar", "period": "day", "days_to_show": 30}` | Sensoren `energy_in`/`energy_out` |
+| Verlauf Heizung | `statistics-graph` (`period: hour`, `days_to_show: 7`) und `{"type": "history-graph", "entities", "hours_to_show": 24}` | Werte aus `mapping` der Anlage und ihrer Heizkreise; Laufzeiten nur von `binary_sensor`, weil ein Tipp auf den Namen sonst den Dialog zum Umschalten öffnet |
 | eigene Karten | `custom:multisite-site-card {site, view}`, `custom:multisite-floor-card {site, floor, view}`, `custom:multisite-energy-flow-card {medium}`, `custom:multisite-energy-balance-card {medium}`, `custom:multisite-heating-card {system}`, `custom:multisite-plan-card {plan}` | siehe unten |
 
 **Verlinkung:** Die Strategie kennt den Pfad des Dashboards nicht. Die eigenen Karten bekommen darum den
@@ -176,8 +192,8 @@ cards:
 ```
 
 - Die Routen folgen `profile.pages`; `profile.bar: false` lässt die Leiste weg.
-- **Aussehen:** `styles` macht daraus eine schwebende, durchscheinende Leiste mit runden Ecken (52 px hoch, 12 px Abstand
-  zum Rand), die offene Seite als farbige Pille. `safe_area` setzt die Klasse, auf der der Abstand zum Home-Strich
+- **Aussehen:** `styles` macht daraus eine schwebende, durchscheinende Leiste mit runden Ecken (52 px hoch, 28 px Abstand
+  links und rechts), die offene Seite als farbige Pille. `safe_area` setzt die Klasse, auf der der Abstand zum Home-Strich
   des iPhones aufbaut.
 - **Kopfleiste:** `multisite-header-card` ist unsichtbar und blendet unter 768 px (Grenze von navbar-card) die
   Kopfleiste von HA aus, solange ihr View offen ist. Dafür gibt es in HA keine Einstellung; die Karte hängt ein
@@ -207,8 +223,7 @@ cards:
   über seine Nummer (`views[i].path === pfad || i === Number(pfad)`, erster Treffer). `migrate_v04` benennt
   solche IDs in `standort_<id>` um. Subviews `<site>-<floor>` können nicht kollidieren, weil Standort-IDs
   kein `-` enthalten.
-- `general.outdoor_temperature` und `sites[].energy_node` nutzt die Strategie nicht; die Karten lesen sie selbst
-  aus der Konfiguration.
+- `sites[].energy_node` nutzt die Strategie nicht; die Karten lesen es selbst aus der Konfiguration.
 
 ## Frontend
 
@@ -295,9 +310,10 @@ unbekannte Anlage ergibt eine Meldung in der Karte.
   Werte entfallen), Hinweis auf Knoten mit unvollständig gemessenen Abnehmern. Antippen eines Balkens öffnet
   „Weitere Infos“ des Energiesensors.
 - **Heizung:** Schema nach der Vorlage der Anlage (`heating_templates`, bei `generic` auch frei benannte Werte): Kessel,
-  darunter Warmwasser und Heizkreise an Vor- und Rücklauf, Außentemperatur im Kopf. Rohre: ab 45 °C heiß, ab
-  30 °C warm, darunter kalt, ohne Wert grau. Laufende Pumpen drehen sich (nicht bei „Bewegung reduzieren“). Nur
-  zugeordnete Werte erscheinen, jeder öffnet beim Antippen „Weitere Infos“.
+  zweiter Wärmeerzeuger, darunter Heizkreise und Warmwasser an Vor- und Rücklauf, Außentemperatur im Kopf. Rohre: ab
+  45 °C heiß, ab 30 °C warm, darunter kalt, ohne Wert grau. Laufende Pumpen drehen sich (nicht bei „Bewegung
+  reduzieren“). „Alle Werte“ zeigt den Rest von EMS-ESP. Messwerte öffnen „Weitere Infos“, Verstellbares geht nur
+  entsperrt ([energie.md](energie.md)).
 - Editor: Medium und Standort bzw. Heizanlage. `getStubConfig`: erstes vorhandene Medium (Reihenfolge wie in der
   Tabelle) bzw. erste Anlage.
 

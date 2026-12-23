@@ -1,7 +1,7 @@
 // Schlichte Formular-Bausteine (HA-Elemente wie ha-textfield sind in Panels nicht zuverlässig geladen).
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
-import type { Issue } from "../../shared/types.ts";
+import type { HomeAssistant, Issue } from "../../shared/types.ts";
 import { apiError } from "../../shared/ws.ts";
 import type { SetupPanel } from "./index.ts";
 import { entityName, type Label } from "./logic.ts";
@@ -87,8 +87,36 @@ export function pickList(p: SetupPanel, items: readonly PickItem[], selected: re
   </div>`;
 }
 
+export interface Choice extends PickItem {
+  /** Hinweis rechts, z. B. Fehlerzahl */
+  badge?: unknown;
+}
+
+/** Auswahl oben auf einer Seite: Kacheln, von denen eine gewählt ist. Bearbeitet wird sie in der Karte darunter (`editHead`). */
+export const choices = (items: readonly Choice[], current: string | null, onPick: (id: string) => void) =>
+  html`<div class="choices">
+    ${items.map(
+      (x) => html`<button class="choice" aria-pressed=${x.id === current ? "true" : "false"} @click=${() => onPick(x.id)}>
+        <ha-icon .icon=${x.icon || "mdi:home"}></ha-icon><span class="grow">${x.label}${x.note ? html`<small>${x.note}</small>` : nothing}</span>${x.badge ?? nothing}
+      </button>`,
+    )}
+  </div>`;
+
+/** Kopf der Bearbeiten-Karte: was gerade bearbeitet wird, rechts die Knöpfe dafür */
+export const editHead = (p: SetupPanel, icon: string, name: string, place = "", actions: unknown = nothing) =>
+  html`<div class="edit-head">
+    <ha-icon .icon=${icon}></ha-icon>
+    <div class="grow"><small>${tx(p.hass, "setup.editing")}</small><h2>${name}</h2>${place ? html`<small>${place}</small>` : nothing}</div>
+    ${actions}
+  </div>`;
+
+/** Name einer Domain wie domainToName im HA-Frontend; HA lädt die Texte erst auf Anfrage (loadDomainNames). */
+export const domainName = (h: HomeAssistant, d: string): string => (h as Localize).localize?.(`component.${d}.title`) || d;
+export const loadDomainNames = (h: HomeAssistant): void => void (h as Localize).loadBackendTranslation?.("title");
+type Localize = { localize?: (key: string) => string; loadBackendTranslation?: (category: string) => Promise<unknown> };
+
 /** Eingabe + „Anlegen“ (neues Label, neue Etage, neuer Bereich, neuer Standort). */
-export function createRow(p: SetupPanel, placeholder: string, create: (name: string) => Promise<unknown> | void) {
+export function createRow(p: SetupPanel, placeholder: string, create: (name: string) => Promise<unknown> | void, extra: unknown = nothing) {
   const run = async (e: Event) => {
     const input = (e.currentTarget as HTMLElement).parentElement!.querySelector("input")!;
     const name = input.value.trim();
@@ -102,7 +130,7 @@ export function createRow(p: SetupPanel, placeholder: string, create: (name: str
     }
   };
   return html`<div class="create">
-    <input type="text" data-local-undo placeholder=${placeholder} aria-label=${placeholder} @keydown=${(e: KeyboardEvent) => e.key === "Enter" && run(e)} />
+    <input type="text" data-local-undo placeholder=${placeholder} aria-label=${placeholder} @keydown=${(e: KeyboardEvent) => e.key === "Enter" && run(e)} />${extra}
     <button class="btn" @click=${run}><ha-icon icon="mdi:plus"></ha-icon>${tx(p.hass, "setup.create")}</button>
   </div>`;
 }

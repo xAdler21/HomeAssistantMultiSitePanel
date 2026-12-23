@@ -16,6 +16,15 @@ const de = {
   "dash.devices.other": "{n} Geräte",
   "dash.on": "{n} an",
   "dash.open": "Offen: {names}",
+  "dash.action.panic": "Panik",
+  "dash.action.hold": "Gedrückt halten",
+  "dash.action.off": "Alles aus",
+  "dash.action.on.one": "1 Gerät an",
+  "dash.action.on.other": "{n} Geräte an",
+  "dash.action.all_off": "Alles ist aus",
+  "dash.action.running": "Läuft …",
+  "dash.action.done": "Erledigt",
+  "dash.action.failed": "Nicht alles hat geklappt",
   "dash.site_missing": "Standort „{id}“ nicht gefunden",
   "dash.floor_missing": "Etage „{id}“ nicht gefunden",
   "dash.need_site": "Bitte einen Standort wählen (site).",
@@ -47,6 +56,15 @@ const en: Record<DashKey, string> = {
   "dash.devices.other": "{n} devices",
   "dash.on": "{n} on",
   "dash.open": "Open: {names}",
+  "dash.action.panic": "Panic",
+  "dash.action.hold": "Press and hold",
+  "dash.action.off": "All off",
+  "dash.action.on.one": "1 device on",
+  "dash.action.on.other": "{n} devices on",
+  "dash.action.all_off": "Everything is off",
+  "dash.action.running": "Running …",
+  "dash.action.done": "Done",
+  "dash.action.failed": "Not everything worked",
   "dash.site_missing": "Site “{id}” not found",
   "dash.floor_missing": "Floor “{id}” not found",
   "dash.need_site": "Please choose a site (site).",
@@ -73,5 +91,5 @@ export const pageLang = (): { language: string } => ({ language: document.docume
 export const td = (hass: Lang, key: DashKey, vars?: Record<string, string | number>): string => t(hass, key as unknown as TextKey, vars);
 
 /** Einzahl/Mehrzahl: Schlüssel `<key>.one` bzw. `<key>.other`. */
-export const tn = (hass: Lang, key: "dash.lights_on" | "dash.rooms" | "dash.devices", n: number): string =>
+export const tn = (hass: Lang, key: "dash.lights_on" | "dash.rooms" | "dash.devices" | "dash.action.on", n: number): string =>
   td(hass, `${key}.${n === 1 ? "one" : "other"}`, { n });

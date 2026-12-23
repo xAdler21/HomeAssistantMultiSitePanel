@@ -72,6 +72,12 @@ pub struct General {
     pub favorite_label: String,
     #[serde(default = "default_domains")]
     pub domains: Vec<String>,
+    /// Panik-Knopf der Startseite: `PANIC_ACTIONS` und Skripte (`script.…`)
+    #[serde(default = "default_panic")]
+    pub panic: Vec<String>,
+    /// Knopf „Alles aus“ der Startseite: `OFF_ACTIONS` und Skripte
+    #[serde(default = "default_all_off")]
+    pub all_off: Vec<String>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -84,6 +90,8 @@ impl Default for General {
             hide_label: default_hide_label(),
             favorite_label: default_important(),
             domains: default_domains(),
+            panic: default_panic(),
+            all_off: default_all_off(),
             extra: Map::new(),
         }
     }
@@ -163,15 +171,26 @@ pub const PAGES: [&str; 6] = [
     "strom",
     "waerme",
 ];
-pub const START_BLOCKS: [&str; 8] = [
+pub const START_BLOCKS: [&str; 11] = [
     "greeting",
     "weather",
     "sites",
     "favorites",
     "alerts",
+    "outdoor",
+    "panic",
+    "all_off",
     "electricity",
     "heat",
     "plans",
+];
+pub const PANIC_ACTIONS: [&str; 4] = ["lights_on", "sirens_on", "covers_open", "locks_lock"];
+pub const OFF_ACTIONS: [&str; 5] = [
+    "lights_off",
+    "switches_off",
+    "fans_off",
+    "media_off",
+    "sirens_off",
 ];
 
 fn strings(list: &[&str]) -> Vec<String> {
@@ -184,6 +203,14 @@ pub fn default_pages() -> Vec<String> {
 
 fn default_start() -> Vec<String> {
     strings(&START_BLOCKS[..5])
+}
+
+fn default_panic() -> Vec<String> {
+    strings(&PANIC_ACTIONS[..1])
+}
+
+fn default_all_off() -> Vec<String> {
+    strings(&OFF_ACTIONS[..1])
 }
 
 fn default_true() -> bool {

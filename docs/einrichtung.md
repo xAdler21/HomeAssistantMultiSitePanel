@@ -23,12 +23,13 @@ Home Assistant kennt nur Etagen und Räume (dort „Bereiche“). Multi-Site set
   „Wohnhaus OG“.
 - Was draußen liegt (Hof, Garten), bleibt ohne Etage und kommt beim Standort unter „Zusätzliche Bereiche“.
 
-Etagen legst du direkt beim Standort an (Schritt 2). Räume legst du in Home Assistant unter **Einstellungen → Bereiche**
-an und gibst ihnen dort ihre Etage. Dieselbe Anleitung steht oben auf der Seite **Standorte**.
+Etagen legst du direkt beim Standort an (Schritt 2), Räume auf der Seite **Räume zuordnen** (Schritt 3) oder in Home
+Assistant unter **Einstellungen → Bereiche**. Dieselbe Anleitung steht oben auf der Seite **Standorte**.
 
 ## 2. Standorte
 
-**Multi-Site → Standorte**: Namen eingeben, **Anlegen**, dann
+**Multi-Site → Standorte**: Oben wählst du einen Standort aus, in der Karte darunter bearbeitest du ihn. Für einen neuen
+Namen eingeben, **Anlegen**, dann
 
 - **Aufbau** wählen: „Etagen (Gebäude)“ für Standorte mit mehreren Gebäuden oder Stockwerken, „Bereiche direkt“ für
   kleine Standorte wie ein Gartenhaus,
@@ -50,8 +51,18 @@ Vorschau nicht, nur im Browser. Schalter im Handy schalten wirklich.
 
 Geräte trägst du nirgends einzeln ins Dashboard ein. **Ein Gerät erscheint, sobald es einen Raum hat.**
 
-**Multi-Site → Räume zuordnen** zeigt alles, was noch keinen Raum hat. Raum auswählen, fertig. Weißt du nicht,
-welche Lampe gemeint ist, schaltet der Knopf „Kurz umschalten zum Finden“ sie kurz um.
+**Multi-Site → Räume zuordnen**: Oben den Raum antippen, darunter seine Geräte hinzufügen. Fehlt der Raum, legst du ihn
+dort mit seiner Etage an.
+
+- **Vorschläge** kommen aus den Namen: „Küche Decke“ passt zum Raum Küche. Die Zahl am Raum sagt, wie viele es sind.
+- **Weitere hinzufügen** findet alles andere, auch Sensoren. Unter „Art“ siehst du zum Beispiel nur Temperaturen, ohne den
+  Haken „Nur ohne Raum“ auch Geräte aus anderen Räumen.
+- Ein Gerät kommt mit allem, was es misst und schaltet. Mit dem Pfeil klappst du es auf und nimmst nur einen Teil davon.
+- Weißt du nicht, welche Lampe gemeint ist, schaltet der Knopf „Kurz umschalten zum Finden“ sie kurz um.
+
+Temperatur und Luftfeuchte stehen im Dashboard neben dem Namen des Raums, wenn es dort je einen Sensor gibt oder du ihn
+in Home Assistant beim Bereich ausgewählt hast. Andere Messwerte erscheinen als Kachel, wenn unter **Allgemein → Domains**
+auch Sensoren angehakt sind.
 
 Fehlt ein Gerät trotzdem im Dashboard:
 
@@ -77,7 +88,16 @@ Jedes Dashboard hat eine **Handy-** und eine **PC-Version**. Für beide stellst 
   Marketplace. Am Handy verschwindet dafür die Kopfleiste von Home Assistant; die Seitenleiste öffnest du über die drei
   Punkte.
 - **Standorte**: nur bestimmte zeigen, zum Beispiel ein eigenes Dashboard für ein Grundstück.
-- **Startseite**: welche Abschnitte dort stehen.
+- **Startseite**: welche Abschnitte dort stehen, zum Beispiel auch die **Außentemperatur**, der **Panik-Knopf** und
+  **Alles aus**.
+
+Was die beiden Knöpfe schalten, legst du unter **Allgemein → Knöpfe der Startseite** fest: Lichter, Sirenen, Rollläden,
+Schlösser, Schalter, Ventilatoren, Musik und eigene Skripte. Den Panik-Knopf hält man gut eine Sekunde gedrückt, „Alles
+aus“ löst beim Antippen aus. Geschaltet werden die Geräte der Standorte des Dashboards. Nie dabei sind Geräte mit dem
+Label zum Ausblenden, Tore und die Schalter der Heizanlage. Kühlschrank und Router gehören unter das Label, wenn du
+„Schalter und Steckdosen aus“ anhakst.
+
+Am Handy hat jede Seite, die nicht in der Leiste steht, oben links einen Pfeil zurück.
 
 Bleibt in der Seitenleiste ein Eintrag ohne Dashboard stehen, zum Beispiel weil beim Speichern die Verbindung abriss,
 bietet die Seite **Eintrag entfernen** an.
@@ -109,14 +129,26 @@ Rahmen hinein- und wieder hinausziehen. **Anordnen** räumt die Zeichenfläche a
 - **Messung** ehrlich angeben: „Ohne Messung“ und „Geplant“ sind erlaubt und erscheinen gestrichelt.
 - **Leistung** (W, kW) speist das Flussbild, **Energie** (Zählerstand mit Langzeitstatistik) die Bilanz.
 - Zeigt eine PV-Anlage das falsche Vorzeichen: **Vorzeichen der Leistung umdrehen**.
+- Wer einen Sensor einträgt, bekommt die Messung „Vollständig“ von selbst.
+- Ein Kessel braucht keinen Zähler und keine Messung. Ein Gaszähler davor zeigt den Verbrauch, die Wärmemenge am Kessel
+  das Erzeugte. Beides ist freiwillig.
+- **In den Dashboards anzeigen** abgewählt: Der Knoten bleibt eingerichtet, ist hier ausgegraut und fehlt in den
+  Dashboards. Beim Rahmen gilt das für alles darin. Was am Knoten hängt, rückt an dessen Versorgung.
 
 Was ein Zähler misst, aber kein Verbraucher darunter erklärt, erscheint als „nicht erfasst“.
 
 ## 6. Heizanlagen
 
 Zuerst im Bereich **Energie** einen Knoten der Art „Kessel“ anlegen, dann unter **Multi-Site → Heizanlagen** die Anlage
-dazu. Bei EMS-ESP (Buderus, Bosch, Junkers …) füllt **Vorschläge holen** die Werte aus. Für alle anderen gibt es die
-Vorlage „Allgemein“ mit frei benannten Werten.
+dazu. Bei EMS-ESP (Buderus, Bosch, Junkers …) füllt **Vorschläge holen** die Werte aus, auch die vom Warmwassermodul und
+vom AWE-Modul (zweiter Wärmeerzeuger, zum Beispiel ein wassergeführter Kachelofen). Für alle anderen gibt es die Vorlage
+„Allgemein“ mit frei benannten Werten.
+
+Die Karte im Dashboard zeigt die wichtigen Werte als Schema und unter **Alle Werte** den Rest, den EMS-ESP meldet. Sie
+ist gesperrt: Antippen ändert nichts. Der Knopf **Gesperrt** oben gibt das Bedienen frei (Pumpen, Zirkulation,
+Sollwerte), nach fünf Minuten sperrt sie sich wieder. Das schützt vor Versehen, nicht vor Absicht: In Home Assistant
+selbst bleiben die Schalter bedienbar, auch als Kachel, wenn du dem Kessel einen Raum gibst. Willst du sie dort nicht,
+bekommen sie das Label zum Ausblenden. Die Seite **Wärme** zeigt dazu Verläufe der Temperaturen und der Laufzeiten.
 
 ## 7. Lagepläne
 

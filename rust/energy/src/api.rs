@@ -113,6 +113,7 @@ fn valid(config: &str) -> ApiResult<EnergyConfig> {
 
 /// Geprüfte Konfiguration und Filter `{"medium": str, "site": str | null, "root": str | null}`; eine Liste, ein
 /// fehlendes oder unbekanntes Medium oder ein `root`, das kein Knoten dieses Mediums ist ⇒ `invalid_filter`.
+/// Ausgeblendete Knoten sind danach entfernt; ein ausgeblendetes `root` ergibt ein leeres Bild.
 fn filtered(config: &str, filter: &str) -> ApiResult<(EnergyConfig, Filter)> {
     let invalid = |message: String| ApiError::new("invalid_filter", message);
     let filter: Filter = serde_json::from_str(filter).map_err(|e| {
@@ -128,7 +129,7 @@ fn filtered(config: &str, filter: &str) -> ApiResult<(EnergyConfig, Filter)> {
             "Startknoten „{root}“ gibt es in diesem Medium nicht"
         )));
     }
-    Ok((config, filter))
+    Ok((config.visible(), filter))
 }
 
 /// `null` gilt wie der Standardwert (leere Werte bzw. Summen).
@@ -168,6 +169,86 @@ mod tests {
         assert!(energy_flow(&serde_json::to_string(&cfg).unwrap(), "{}", "null").is_err());
 
         assert_eq!(energy_normalize("{").unwrap_err().code, "bad_json");
+    }
+
+    #[test]
+    fn hidden_nodes_are_not_shown() {
+        let hide = |ids: &[&str]| {
+            let mut cfg = crate::beispiel();
+            for n in cfg
+                .nodes
+                .iter_mut()
+                .filter(|n| ids.contains(&n.id.as_str()))
+            {
+                n.hidden = true;
+            }
+            serde_json::to_string(&cfg).unwrap()
+        };
+        let flow = |cfg: &str, filter: &str| {
+            value(energy_flow(cfg, r#"{"zaehler_birkenweg": 1000}"#, filter))
+        };
+        let power = r#"{"medium": "electricity"}"#;
+        let f = flow(&hide(&["wallbox"]), power);
+        assert!(f["nodes"].get("wallbox").is_none() && f["nodes"]["gaestehaus"].is_object());
+        // Zähler: was er versorgt, hängt am Netz
+        let f = flow(&hide(&["zaehler_birkenweg"]), power);
+        let edges = f["edges"].as_array().unwrap();
+        assert!(
+            edges
+                .iter()
+                .any(|e| e["from"] == "netz" && e["to"] == "werkstatt")
+        );
+        assert!(edges.iter().all(|e| e["from"] != "zaehler_birkenweg"));
+        // ohne eigenen Standort bleibt der des ausgeblendeten Kessels
+        let l = value(energy_layout(
+            &hide(&["kessel_4a"]),
+            r#"{"medium": "heat", "site": "lindenstrasse"}"#,
+        ));
+        assert!(l["nodes"]["ww_4a"].is_object() && l["nodes"].get("kessel_4a").is_none());
+        // ausgeblendeter Startknoten: leer statt Fehler
+        let f = flow(
+            &hide(&["wallbox"]),
+            r#"{"medium": "electricity", "root": "wallbox"}"#,
+        );
+        assert_eq!(f["nodes"], json!({}));
+        // gespeichert und auf dem Whiteboard bleibt alles
+        let saved = value(energy_normalize(&hide(&["wallbox"])));
+        let nodes = saved["nodes"].as_array().unwrap();
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n["id"] == "wallbox" && n["hidden"] == true)
+        );
+        let board = value(energy_board(
+            &hide(&["wallbox"]),
+            r#"["electricity"]"#,
+            "{}",
+        ));
+        assert!(board["wallbox"].is_object());
+    }
+
+    #[test]
+    fn hidden_frame_and_member() {
+        let node = |id: &str, kind: &str, hidden: bool| json!({"id": id, "medium": "electricity", "kind": kind, "hidden": hidden});
+        let edges = |frame: bool, member: bool| {
+            let cfg: EnergyConfig = serde_json::from_value(json!({
+                "nodes": [node("netz", "grid", false), node("pv", "pv", false), node("hof", "group", frame),
+                    node("a", "building", member), node("b", "building", false), node("c", "consumer", false)],
+                "edges": [{"from": "netz", "to": "hof"}, {"from": "hof", "to": "a"}, {"from": "hof", "to": "b"},
+                    {"from": "pv", "to": "b"}, {"from": "a", "to": "c"}]
+            }))
+            .unwrap();
+            let edge = |e: crate::model::Edge| format!("{}>{}", e.from, e.to);
+            cfg.visible()
+                .edges
+                .into_iter()
+                .map(edge)
+                .collect::<Vec<_>>()
+        };
+        // Rahmen weg: Mitglieder hängen an seiner Leitung, wer eine eigene hat, behält nur die
+        assert_eq!(edges(true, false), ["pv>b", "a>c", "netz>a"]);
+        // Mitglied weg: sein Verbraucher rückt nicht in den Rahmen
+        assert_eq!(edges(false, true), ["netz>hof", "hof>b", "pv>b", "netz>c"]);
     }
 
     #[test]

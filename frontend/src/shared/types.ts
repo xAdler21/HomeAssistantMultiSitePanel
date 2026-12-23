@@ -37,6 +37,9 @@ export interface General {
   hide_label: string;
   favorite_label: string;
   domains: string[];
+  /** Aktionen des Panik-Knopfs und von „Alles aus“, auch Skripte (rust/sites/src/model.rs) */
+  panic: string[];
+  all_off: string[];
   [extra: string]: unknown;
 }
 
@@ -91,6 +94,8 @@ export interface EnergyNode {
   };
   position: { x: number; y: number } | null;
   review?: boolean;
+  /** eingerichtet, aber nicht in den Dashboards */
+  hidden?: boolean;
   [extra: string]: unknown;
 }
 
@@ -104,6 +109,8 @@ export interface EnergyConfig {
     template: "ems_esp" | "generic";
     mapping: Record<string, string>;
     circuits: { name: string; mapping: Record<string, string> }[];
+    /** Name des zweiten Wärmeerzeugers (source.*), z. B. „Kachelofen“ */
+    source_name?: string;
     [extra: string]: unknown;
   }[];
 }
@@ -128,7 +135,7 @@ export interface HomeAssistant {
   states: Record<string, HassEntityState>;
   entities: Record<string, { entity_id: string; device_id?: string | null; area_id?: string | null; labels: string[]; hidden?: boolean; entity_category?: string | null; name?: string | null }>;
   devices: Record<string, { id: string; area_id?: string | null; parent_device_id?: string | null; via_device_id?: string | null; name?: string | null; name_by_user?: string | null }>;
-  areas: Record<string, { area_id: string; name: string; floor_id?: string | null; icon?: string | null; labels: string[] }>;
+  areas: Record<string, { area_id: string; name: string; floor_id?: string | null; icon?: string | null; labels: string[]; temperature_entity_id?: string | null; humidity_entity_id?: string | null }>;
   floors: Record<string, { floor_id: string; name: string; level?: number | null; icon?: string | null }>;
   user?: { id: string; name: string; is_admin: boolean };
   language: string;

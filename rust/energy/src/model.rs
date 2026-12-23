@@ -33,6 +33,60 @@ impl EnergyConfig {
             .find(|e| e.to == id && group(&e.from))
             .map(|e| e.from.as_str())
     }
+
+    /// Für die Anzeige: ohne ausgeblendete Knoten. Was sie versorgen, hängt danach an deren Versorgung, und ihr
+    /// Verbrauch erscheint dort als „nicht erfasst“.
+    pub fn visible(mut self) -> Self {
+        while let Some(i) = self.nodes.iter().position(|n| n.hidden) {
+            let gone = self.nodes[i].clone();
+            let above = self.lines(&gone.id);
+            let below: Vec<String> = (self.edges.iter())
+                .filter(|e| e.from == gone.id)
+                .map(|e| e.to.clone())
+                .collect();
+            for to in below {
+                // Mitglied einer Gruppe mit eigener Leitung: bleibt dabei
+                if gone.kind == Kind::Group && self.wired(&to).next().is_some() {
+                    continue;
+                }
+                for from in &above {
+                    if !(self.edges.iter()).any(|e| &e.from == from && e.to == to) {
+                        self.edges.push(Edge {
+                            from: from.clone(),
+                            to: to.clone(),
+                            extra: Map::new(),
+                        });
+                    }
+                }
+                // ohne eigenen Standort zählte es zu dem seiner Versorgung
+                for n in self.nodes.iter_mut().filter(|n| n.id == to) {
+                    n.site = n.site.take().or_else(|| gone.site.clone());
+                }
+            }
+            self.edges.retain(|e| e.from != gone.id && e.to != gone.id);
+            self.nodes.remove(i);
+        }
+        self
+    }
+
+    /// Eltern über eine eigene Leitung (keine Gruppe)
+    fn wired<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+        let group = |id: &str| self.node(id).is_some_and(|n| n.kind == Kind::Group);
+        (self.edges.iter())
+            .filter(move |e| e.to == id && !group(&e.from))
+            .map(|e| e.from.as_str())
+    }
+
+    /// Woher ein Knoten versorgt wird; ohne eigene Leitung über die seiner Gruppen
+    fn lines(&self, id: &str) -> Vec<String> {
+        let own: Vec<String> = self.wired(id).map(String::from).collect();
+        if !own.is_empty() {
+            return own;
+        }
+        (self.edges.iter().filter(|e| e.to == id))
+            .flat_map(|e| self.wired(&e.from).map(String::from))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +177,9 @@ pub struct Node {
     /// „bitte prüfen“ (z. B. nach dem Import aus 0.4)
     #[serde(default)]
     pub review: bool,
+    /// eingerichtet, aber nicht in den Dashboards
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -188,6 +245,9 @@ pub struct HeatingSystem {
     pub mapping: BTreeMap<String, String>,
     #[serde(default)]
     pub circuits: Vec<Circuit>,
+    /// Name des zweiten Wärmeerzeugers (`source.*`), z. B. „Kachelofen“
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }

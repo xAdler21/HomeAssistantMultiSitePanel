@@ -11,7 +11,7 @@ export async function stubConfig(hass: HomeAssistant, kind: EnergyCardKind): Pro
   try {
     const { energy } = await fetchConfig(hass);
     if (kind === "heating") return energy.heating_systems[0] ? { system: energy.heating_systems[0].id } : {};
-    return { medium: MEDIA.find((m) => energy.nodes.some((n) => n.medium === m)) ?? "electricity" };
+    return { medium: MEDIA.find((m) => energy.nodes.some((n) => n.medium === m && !n.hidden)) ?? "electricity" };
   } catch (err) {
     console.error(err);
     return kind === "heating" ? {} : { medium: "electricity" };

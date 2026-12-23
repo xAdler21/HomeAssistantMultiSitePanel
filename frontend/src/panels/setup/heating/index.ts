@@ -3,7 +3,7 @@
 import { html, nothing } from "lit";
 import type { EnergyConfig, Issue } from "../../../shared/types.ts";
 import { apiError } from "../../../shared/ws.ts";
-import { createRow, iconButton, issueBadge, messages, select, textInput, type Option } from "../form.ts";
+import { choices, createRow, iconButton, issueBadge, messages, select, textInput, editHead, type Option } from "../form.ts";
 import type { SectionModule, SetupPanel } from "../index.ts";
 import { suggestId } from "../logic.ts";
 import { isHeatingIssue } from "../energy/logic.ts";
@@ -55,19 +55,17 @@ function systemList(p: SetupPanel, cfg: EnergyConfig, own: Issue[], i: number) {
     <h2>${te(h, "setup.heating.list")}</h2>
     <p class="help">${te(h, "setup.heating.intro")}</p>
     ${cfg.heating_systems.length ? nothing : html`<p class="help">${te(h, "setup.heating.empty")}</p>`}
-    <div class="list">
-      ${cfg.heating_systems.map(
-        (x, k) => html`<div class="row ${k === i ? "selected" : ""}">
-          <button class="site-btn" aria-pressed=${k === i ? "true" : "false"} @click=${() => ((s.system = k), (p.confirm = null), p.requestUpdate())}>
-            <ha-icon icon="mdi:water-boiler"></ha-icon>
-            <span class="grow"
-              >${x.name || x.id}<small>${[x.id, tpl[x.template]?.name[lang(p)] ?? x.template, x.node ? nodeName(x.node) : te(h, "setup.heating.no_node")].join(" · ")}</small></span
-            >
-            ${issueBadge(p, own.filter((x) => x.path.startsWith(`heating_systems[${k}]`)))}
-          </button>
-        </div>`,
-      )}
-    </div>
+    ${choices(
+      cfg.heating_systems.map((x, k) => ({
+        id: String(k),
+        label: x.name || x.id,
+        icon: "mdi:water-boiler",
+        note: [tpl[x.template]?.name[lang(p)] ?? x.template, x.node ? nodeName(x.node) : te(h, "setup.heating.no_node")].join(" · "),
+        badge: issueBadge(p, own.filter((x) => x.path.startsWith(`heating_systems[${k}]`))),
+      })),
+      String(i),
+      (k) => ((s.system = Number(k)), (p.confirm = null), p.requestUpdate()),
+    )}
     ${createRow(p, te(h, "setup.heating.new"), add)}
   </section>`;
 }
@@ -114,7 +112,7 @@ function suggestions(p: SetupPanel, cfg: EnergyConfig, i: number) {
         (x, k) => html`<div class="row">
           <ha-icon icon="mdi:auto-fix"></ha-icon>
           <span class="grow name"
-            >${te(h, "setup.heating.suggestion")} ${k + 1} · ${Math.round(x.score * 100)} %<small
+            >${te(h, "setup.heating.suggestion")} ${k + 1}<small
               >${te(h, "setup.heating.suggest_found", { n: Object.keys(x.mapping).length + x.circuits.reduce((n, c) => n + Object.keys(c.mapping).length, 0) })} · ${Object.values(x.mapping)[0] ?? ""}${x.circuits.length
                 ? ` · ${x.circuits.map((c) => c.name).join(", ")}`
                 : ""}</small
@@ -174,6 +172,18 @@ function systemForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
       ${iconButton("mdi:close", te(h, "setup.heating.remove_value", { name: key }), () => onChange(without))}
     </div>`;
   };
+  /** Werte einer Gruppe der Vorlage zum Aufklappen; mit einem Fehler darin offen */
+  const group = (title: string, prefixes: string[], extra: unknown = nothing) => {
+    const defs = tpl.values.filter((d) => prefixes.some((x) => d.key.startsWith(x)));
+    const n = defs.filter((d) => system.mapping[d.key]).length;
+    return defs.length
+      ? html`<details class="sub fold" ?open=${defs.some((d) => at(`mapping.${d.key}`).length)}>
+          <summary>${title}<small>${te(h, "setup.heating.assigned", { n, of: defs.length })}</small></summary>
+          ${extra}
+          <div class="grid2">${defs.map((def) => valueField(def, system.mapping, `${path}.mapping`, (mapping) => set({ mapping })))}</div>
+        </details>`
+      : nothing;
+  };
   // Schlüssel einer anderen Vorlage (nach Vorlagenwechsel) mit deren Beschriftung
   const labelOf = (key: string) =>
     Object.values(templates(p))
@@ -186,12 +196,14 @@ function systemForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
     p.confirm = null;
   };
 
-  return html`<section class="card">
-    <div class="card-head">
-      <ha-icon icon="mdi:water-boiler"></ha-icon>
-      <h2 class="grow">${system.name || system.id}</h2>
-      ${asking ? nothing : html`<button class="btn danger" @click=${() => (p.confirm = `heating:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${te(h, "setup.delete")}</button>`}
-    </div>
+  return html`<section class="card edit">
+    ${editHead(
+      p,
+      "mdi:water-boiler",
+      system.name || system.id,
+      "",
+      asking ? nothing : html`<button class="btn danger" @click=${() => (p.confirm = `heating:${i}`)}><ha-icon icon="mdi:delete-outline"></ha-icon>${te(h, "setup.delete")}</button>`,
+    )}
     ${asking
       ? html`<div class="confirm" role="alert">
           <span class="grow">${te(h, "setup.heating.delete_confirm", { name: system.name || system.id })}</span>
@@ -210,7 +222,14 @@ function systemForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
       : html`<div class="confirm"><span class="grow">${te(h, "setup.heating.no_boiler")}</span><button class="btn" @click=${() => p.goto("energy")}>${te(h, "setup.heating.to_energy")}</button></div>`}
 
     <h3>${te(h, "setup.heating.values")}</h3>
-    <div class="grid2">${tpl.values.map((def) => valueField(def, system.mapping, `${path}.mapping`, (mapping) => set({ mapping })))}</div>
+    ${system.template === "ems_esp" ? html`<p class="help">${te(h, "setup.heating.values_help")}</p>` : nothing}
+    ${group(te(h, "setup.heating.group_boiler"), ["boiler.", "outdoor."])}
+    ${group(
+      system.source_name || te(h, "setup.heating.group_source"),
+      ["source."],
+      html`<p class="help">${te(h, "setup.heating.source_help")}</p>
+        ${fieldAt(at("source_name"), te(h, "setup.heating.source_name"), textInput(system.source_name ?? "", (v) => set({ source_name: v || undefined }, `${path}.source_name`)))}`,
+    )}
     ${freeKeys(system.mapping, tpl.values).map((key) => freeField(key, system.mapping, `${path}.mapping`, (mapping) => set({ mapping })))}
     ${tpl.free_values
       ? html`<p class="help">${te(h, "setup.heating.free_help")}</p>
@@ -221,7 +240,7 @@ function systemForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
       : nothing}
     ${checkbox(s.all, (all) => ((s.all = all), p.requestUpdate()), te(h, "setup.energy.all_entities"), te(h, "setup.heating.all_entities_help"))}
 
-    <h3>${te(h, "setup.heating.circuits")}</h3>
+    <h3>${te(h, tpl.values.some((d) => d.key.startsWith("dhw.")) ? "setup.heating.circuits_dhw" : "setup.heating.circuits")}</h3>
     ${system.circuits.length ? nothing : html`<p class="help">${te(h, "setup.heating.circuits_empty")}</p>`}
     ${system.circuits.map(
       (c, k) => html`<div class="sub">
@@ -238,6 +257,7 @@ function systemForm(p: SetupPanel, cfg: EnergyConfig, i: number, own: Issue[]) {
     <button class="btn" @click=${() => set({ circuits: [...system.circuits, { name: `HK${system.circuits.length + 1}`, mapping: {} }] })}>
       <ha-icon icon="mdi:plus"></ha-icon>${te(h, "setup.heating.circuit_add")}
     </button>
+    ${group(te(h, "setup.heating.group_dhw"), ["dhw."])}
   </section>`;
 }
 

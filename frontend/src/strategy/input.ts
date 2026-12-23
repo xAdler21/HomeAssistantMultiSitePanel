@@ -34,7 +34,10 @@ export function registrySnapshot(hass: Hass) {
       id: d.id, area_id: d.area_id ?? null, via_device_id: d.via_device_id ?? null, parent_device_id: d.parent_device_id ?? null,
       name: d.name_by_user || d.name || null,
     })),
-    areas: Object.values(hass.areas).map((a) => ({ area_id: a.area_id, name: a.name, floor_id: a.floor_id ?? null, labels: a.labels ?? [], icon: a.icon ?? null })),
+    areas: Object.values(hass.areas).map((a) => ({
+      area_id: a.area_id, name: a.name, floor_id: a.floor_id ?? null, labels: a.labels ?? [], icon: a.icon ?? null,
+      ...(a.temperature_entity_id && { temperature_entity_id: a.temperature_entity_id }), ...(a.humidity_entity_id && { humidity_entity_id: a.humidity_entity_id }),
+    })),
     floors: Object.values(hass.floors).map((f) => ({ floor_id: f.floor_id, name: f.name, level: f.level ?? null, icon: f.icon ?? null })),
   };
 }
@@ -44,10 +47,10 @@ export const deviceOf = (width: number, touch: boolean, screenSide: number): Dev
 
 export function strategyInput(payload: ConfigPayload, hass: Hass, options: { navbar: boolean; energy: boolean }, dashboard?: string, device: Device = "desktop") {
   const { general } = payload.sites;
-  // Fehlende Wetter-Entität: keine große Fehlerkarte auf der Startseite, die Diagnose meldet sie
-  const weather = general?.weather && hass.states[general.weather] ? general.weather : null;
+  // Fehlende Entität: keine große Fehlerkarte auf der Startseite, die Diagnose meldet sie
+  const present = (id: string | null | undefined) => (id && hass.states[id] ? id : null);
   return {
-    config: { ...payload.sites, general: { ...general, weather } },
+    config: { ...payload.sites, general: { ...general, weather: present(general?.weather), outdoor_temperature: present(general?.outdoor_temperature) } },
     registry: registrySnapshot(hass),
     user: { id: hass.user?.id ?? "", is_admin: hass.user?.is_admin ?? false },
     options,

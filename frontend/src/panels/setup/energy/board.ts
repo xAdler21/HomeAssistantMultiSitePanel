@@ -40,6 +40,10 @@ export class EnergyBoard extends LitElement {
     .box { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; border-radius: 12px;
       background: var(--card-background-color, #fff); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
     .box.open { border-style: dashed; }
+    .box.off { background: color-mix(in srgb, var(--card-background-color, #fff) 60%, var(--primary-background-color, #fafafa)); box-shadow: none; }
+    .off.box:not(.sel), .off.frame:not(.sel) { filter: grayscale(1); opacity: 0.5; }
+    .off.sel > * { filter: grayscale(1); opacity: 0.5; }
+    .eye { flex: none; margin-inline-start: auto; color: var(--secondary-text-color); --mdc-icon-size: 16px; }
     .icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--c);
       background: color-mix(in srgb, var(--c) 16%, transparent); --mdc-icon-size: 18px; }
     .text { min-width: 0; display: grid; }
@@ -58,6 +62,7 @@ export class EnergyBoard extends LitElement {
     .react-flow__handle::after { content: ""; position: absolute; inset: -15px; border-radius: 50%; }
     .react-flow__handle.connectingto, .react-flow__handle:hover { background: var(--primary-color); box-shadow: 0 0 0 3px var(--primary-color); }
     .wire { stroke: var(--c); stroke-width: 2.5; stroke-opacity: 0.6; }
+    .wire.off { stroke: var(--secondary-text-color); stroke-opacity: 0.25; }
     .wire.sel { stroke: var(--primary-color); stroke-opacity: 1; stroke-width: 3.5; }
     .react-flow__edge { outline: none; } /* gewählt = kräftige Linie mit × */
     .cut { cursor: pointer; pointer-events: all; }

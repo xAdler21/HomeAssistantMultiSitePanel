@@ -282,6 +282,9 @@ export const styles = css`
   .guide .levels li:nth-child(2) { margin-inline-start: 24px; }
   .guide .levels li:nth-child(3) { margin-inline-start: 48px; }
   .guide .levels li:nth-child(4) { margin-inline-start: 72px; }
+  .guide .levels.flat li {
+    margin-inline-start: 0;
+  }
   .guide .levels ha-icon {
     flex: none;
     color: var(--secondary-text-color);
@@ -471,6 +474,7 @@ export const styles = css`
   }
   .list {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
   }
   .row {
     display: flex;
@@ -486,8 +490,18 @@ export const styles = css`
     background: rgba(var(--rgb-primary-color, 0, 154, 199), 0.1);
     border-radius: var(--ha-border-radius-md, 8px);
   }
-  .row.done {
-    background: rgba(var(--rgb-success-color, 67, 160, 71), 0.08);
+  .site-btn {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 52px;
+    padding: 4px 8px;
+    border: none;
+    background: none;
+    color: inherit;
+    text-align: start;
   }
   .row ha-icon {
     flex: none;
@@ -511,18 +525,88 @@ export const styles = css`
   .check.draft {
     margin: -8px 0 8px;
   }
-  .site-btn {
+  /* Oben auswählen (Kacheln), darunter bearbeiten: eigene Karte mit farbigem Kopf */
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+    gap: 8px;
+    margin: 4px 0 12px;
+  }
+  .narrow .choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .choice {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 12px;
-    flex: 1 1 auto;
+    gap: 10px;
     min-width: 0;
-    min-height: 52px;
-    padding: 4px 8px;
-    border: none;
+    min-height: 48px;
+    padding: 4px 12px;
+    border: 1px solid var(--divider-color);
+    border-radius: var(--ha-border-radius-md, 8px);
     background: none;
     color: inherit;
     text-align: start;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  .choice ha-icon {
+    flex: none;
+    color: var(--secondary-text-color);
+  }
+  .choice:hover {
+    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05);
+  }
+  .choice[aria-pressed="true"] {
+    border-color: var(--primary-color);
+    background: rgba(var(--rgb-primary-color, 0, 154, 199), 0.12);
+    box-shadow: inset 0 0 0 1px var(--primary-color);
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
+  .choice[aria-pressed="true"] > ha-icon {
+    color: var(--primary-color);
+  }
+  .choice small {
+    font-weight: normal;
+  }
+  .choice .hint,
+  .choice .badge {
+    position: absolute;
+    top: -8px;
+    right: -4px;
+  }
+  .hint {
+    padding: 0 8px;
+    border-radius: 10px;
+    background: var(--primary-color);
+    color: var(--text-primary-color, #fff);
+    font-size: var(--ha-font-size-s, 12px);
+    line-height: 20px;
+  }
+  .card.edit {
+    border-top: 4px solid var(--primary-color);
+    scroll-margin-top: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px) + 8px);
+  }
+  .edit-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    margin: -16px -16px 16px;
+    padding: 12px 16px;
+    border-radius: 8px 8px 0 0;
+    border-bottom: 1px solid var(--divider-color);
+    background: rgba(var(--rgb-primary-color, 0, 154, 199), 0.08);
+  }
+  .edit-head > ha-icon {
+    flex: none;
+    color: var(--primary-color);
+  }
+  .edit-head h2 {
+    margin: 0;
+    font-size: var(--ha-font-size-xl, 20px);
+    overflow-wrap: anywhere;
   }
   .badge {
     flex: none;
@@ -578,40 +662,69 @@ export const styles = css`
     width: auto;
     max-width: 100%;
   }
-  .row select,
-  .group-head select {
-    flex: 0 1 220px;
-    width: 220px;
-  }
-  .narrow .row.entity {
-    flex-wrap: wrap;
+  .row.entity,
+  .row.part {
     padding: 4px 0;
   }
-  .narrow .row.entity select {
-    flex: 1 1 100%;
-    width: 100%;
+  .name {
+    overflow-wrap: anywhere;
+  }
+  .value {
+    flex: none;
+    max-width: 40%;
+    color: var(--secondary-text-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row .btn {
+    flex: none;
+  }
+  .narrow .row.entity .btn,
+  .narrow .row.part .btn {
+    width: 44px;
+    padding: 0;
+  }
+  .narrow .row.entity .btn span,
+  .narrow .row.part .btn span {
+    display: none; /* nur das Symbol, der Name steht im aria-label */
+  }
+  .parts-of {
+    margin-inline-start: 16px;
+    padding-inline-start: 12px;
+    border-inline-start: 2px solid var(--divider-color);
+  }
+  .turn.open ha-icon {
+    transform: rotate(180deg);
+  }
+  .suggested {
+    margin: 16px 0;
+    padding: 4px 12px 8px;
+    border-radius: var(--ha-border-radius-md, 8px);
+    background: rgba(var(--rgb-primary-color, 0, 154, 199), 0.08);
+  }
+  .suggested .card-head {
+    flex-wrap: wrap;
+    margin: 0;
+  }
+  .suggested h3 {
+    margin: 8px 0;
+  }
+  .create select {
+    flex: 0 1 200px;
+    width: auto;
+    min-width: 0;
+  }
+  .narrow .create:has(select) {
+    flex-wrap: wrap;
+  }
+  .narrow .create:has(select) input {
+    flex-basis: 100%;
   }
   .name small {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  small.warn {
-    color: var(--warning-color, #ffa600);
-  }
-  .group {
-    margin-top: 8px;
-  }
-  .group-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 0;
-    border-bottom: 1px solid var(--divider-color);
-  }
-  .group .row {
-    padding-left: 16px;
   }
   .empty {
     display: flex;

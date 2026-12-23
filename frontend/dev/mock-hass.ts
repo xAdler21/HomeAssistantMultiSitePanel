@@ -49,7 +49,7 @@ const ADMIN = new Set([
   "lovelace/dashboards/create", "lovelace/dashboards/update", "lovelace/dashboards/delete", "lovelace/config/save",
 ]);
 const EMS_DOMAINS = ["sensor", "binary_sensor", "switch", "number", "select", "climate", "water_heater"];
-const SWITCHABLE = ["light", "switch", "cover", "fan", "input_boolean"];
+const SWITCHABLE = ["light", "switch", "cover", "fan", "input_boolean", "siren", "media_player"];
 
 // Fehler wie im Backend: send_error(code, message); Fehler des Kerns tragen das ApiError-JSON in message
 const wsError = (code: string, message: string) => ({ code, message });
@@ -499,7 +499,7 @@ export function createMockHass(core: typeof Core, onChange: (hass: MockHass) => 
       const area: demo.AreaEntry = { area_id: freeId(areas.map((a) => a.area_id), slug(name)), name, floor_id: null, icon: null, labels: [], aliases: [] };
       assign(area, msg, ["floor_id", "icon", "labels", "aliases"]);
       areas.push(area);
-      registryChanged();
+      setTimeout(registryChanged, 100); // wie HA: Die Antwort kommt vor der neuen Liste der Bereiche
       return area;
     },
     "config/area_registry/update": (msg) => {

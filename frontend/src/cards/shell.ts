@@ -12,10 +12,9 @@ export interface CardConfig {
   [extra: string]: unknown;
 }
 
-class LazyCard extends HTMLElement {
+class Lazy extends HTMLElement {
   /** Tag des eigentlichen Elements in cards.ts */
   static content = "";
-  static floor = false;
   #props: Record<string, unknown> = {};
   #inner?: HTMLElement;
 
@@ -30,18 +29,7 @@ class LazyCard extends HTMLElement {
   }
 
   setConfig(config: CardConfig): void {
-    if (!config?.site) throw new Error(td(pageLang(), "dash.need_site"));
-    if ((this.constructor as typeof LazyCard).floor && !config.floor) throw new Error(td(pageLang(), "dash.need_floor"));
     this.#set("config", config);
-  }
-
-  getCardSize(): number {
-    return 2;
-  }
-
-  /** sections-View: halbe Breite (2 × 2 auf dem iPhone), zwei Zeilen */
-  getGridOptions() {
-    return { columns: 6, rows: 2, min_columns: 3, min_rows: 2 };
   }
 
   connectedCallback(): void {
@@ -50,7 +38,7 @@ class LazyCard extends HTMLElement {
     root.innerHTML = "<style>:host{display:block;height:100%}</style>";
     import("./cards.ts").then(
       () => {
-        this.#inner = Object.assign(document.createElement((this.constructor as typeof LazyCard).content), this.#props);
+        this.#inner = Object.assign(document.createElement((this.constructor as typeof Lazy).content), this.#props);
         root.append(this.#inner);
       },
       (err: unknown) => {
@@ -63,6 +51,25 @@ class LazyCard extends HTMLElement {
   #set(key: string, value: unknown) {
     this.#props[key] = value;
     if (this.#inner) Object.assign(this.#inner, { [key]: value });
+  }
+}
+
+class LazyCard extends Lazy {
+  static floor = false;
+
+  setConfig(config: CardConfig): void {
+    if (!config?.site) throw new Error(td(pageLang(), "dash.need_site"));
+    if ((this.constructor as typeof LazyCard).floor && !config.floor) throw new Error(td(pageLang(), "dash.need_floor"));
+    super.setConfig(config);
+  }
+
+  getCardSize(): number {
+    return 2;
+  }
+
+  /** sections-View: halbe Breite (2 × 2 auf dem iPhone), zwei Zeilen */
+  getGridOptions() {
+    return { columns: 6, rows: 2, min_columns: 3, min_rows: 2 };
   }
 
   static async getConfigElement(): Promise<HTMLElement> {
@@ -82,4 +89,22 @@ export class SiteCard extends LazyCard {
 export class FloorCard extends LazyCard {
   static content = "multisite-floor-card-content";
   static floor = true;
+}
+
+/** Panik und Alles aus: nur von der Strategie erzeugt, darum ohne Editor und nicht in der Kartenauswahl */
+export class ActionCard extends Lazy {
+  static content = "multisite-action-card-content";
+
+  setConfig(config: CardConfig): void {
+    if (!Array.isArray(config?.calls)) throw new Error("calls");
+    super.setConfig(config);
+  }
+
+  getCardSize(): number {
+    return 1;
+  }
+
+  getGridOptions() {
+    return { columns: 6, rows: 1, min_columns: 4, min_rows: 1 };
+  }
 }

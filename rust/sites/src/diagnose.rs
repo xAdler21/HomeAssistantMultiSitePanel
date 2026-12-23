@@ -94,13 +94,13 @@ pub fn diagnose(config: &SitesConfig, registry: &Registry) -> Vec<Issue> {
     }
 
     let general = &config.general;
-    for (key, entity) in [
-        ("weather", &general.weather),
-        ("outdoor_temperature", &general.outdoor_temperature),
-    ] {
-        if let Some(entity) = entity
-            && !registry.entities.iter().any(|e| &e.entity_id == entity)
-        {
+    let scripts = [("panic", &general.panic), ("all_off", &general.all_off)];
+    let entities = (general.weather.iter().map(|e| ("weather", e)))
+        .chain((general.outdoor_temperature.iter()).map(|e| ("outdoor_temperature", e)))
+        .chain((scripts.into_iter()).flat_map(|(key, list)| list.iter().map(move |e| (key, e))))
+        .filter(|(key, e)| !["panic", "all_off"].contains(key) || e.starts_with("script."));
+    for (key, entity) in entities {
+        if !registry.entities.iter().any(|e| &e.entity_id == entity) {
             let msg = format!("Entität „{entity}“ gibt es in Home Assistant nicht");
             issues.push(Issue::warning(
                 "unknown_entity",
@@ -162,7 +162,8 @@ mod tests {
         let config = json!({
             "sites": [{"id": "haus", "name": "Haus", "floors": ["eg", "dach"], "areas": ["hof", "teich"]},
                       {"id": "rest", "name": "Rest", "floors": ["og", "keller", "halle"], "areas": ["garten"]}],
-            "general": {"weather": "weather.fehlt", "outdoor_temperature": "sensor.fehlt"}
+            "general": {"weather": "weather.fehlt", "outdoor_temperature": "sensor.fehlt",
+                        "panic": ["lights_on", "script.fehlt"]}
         });
         assert_eq!(
             check(config),
@@ -171,6 +172,7 @@ mod tests {
                 ("unknown_area", "sites[0].areas[1]"),
                 ("unknown_entity", "general.weather"),
                 ("unknown_entity", "general.outdoor_temperature"),
+                ("unknown_entity", "general.panic"),
             ])
         );
     }

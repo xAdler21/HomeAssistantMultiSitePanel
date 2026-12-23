@@ -80,8 +80,33 @@ export function viewPath(pathname: string, view: string): string {
   return `/${pathname.split("/").find(Boolean) ?? "lovelace"}/${view}`;
 }
 
-/** Wie navigate() im HA-Frontend: neuer Verlaufseintrag, dann location-changed am Fenster. */
+/** Wie navigate() im HA-Frontend: neuer Verlaufseintrag, dann location-changed am Fenster. Ohne `from` ginge der
+ * Zurück-Pfeil des Dashboards nicht dorthin zurück, wo man herkam. */
 export function navigate(path: string): void {
-  history.pushState(null, "", path);
+  history.pushState({ from: location.pathname + location.search }, "", path);
   window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
 }
+
+/** Ein Aufruf der Knöpfe „Panik“ und „Alles aus“ (aus der Strategie) */
+export interface ActionCall {
+  action: string;
+  entity_id: string[];
+}
+
+/** supported_features je Aktion: Nennt man HA ein Gerät ohne diese Funktion, lehnt es den ganzen Aufruf ab. */
+const NEEDS: Record<string, number> = { "cover.open_cover": 1, "siren.turn_on": 1, "siren.turn_off": 2, "fan.turn_off": 16, "media_player.turn_off": 256 };
+
+/** Die Aufrufe mit den Geräten, die es gerade können; leere entfallen. */
+export function runnable(hass: Pick<HomeAssistant, "states">, calls: ActionCall[]): ActionCall[] {
+  const able = (action: string, id: string) => {
+    const s = hass.states[id];
+    const needs = NEEDS[action] ?? 0;
+    return !!s && s.state !== "unavailable" && (Number(s.attributes.supported_features ?? 0) & needs) === needs;
+  };
+  return calls.map((c) => ({ ...c, entity_id: c.entity_id.filter((id) => able(c.action, id)) })).filter((c) => c.entity_id.length);
+}
+
+const OFF = new Set(["off", "standby", "unavailable", "unknown"]);
+/** Wie viele Geräte „Alles aus“ noch ausschalten würde */
+export const stillOn = (hass: Pick<HomeAssistant, "states">, calls: ActionCall[]): number =>
+  runnable(hass, calls.filter((c) => !c.action.startsWith("script."))).flatMap((c) => c.entity_id).filter((id) => !OFF.has(hass.states[id].state)).length;
