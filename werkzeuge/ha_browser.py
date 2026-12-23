@@ -341,6 +341,12 @@ def check_dashboards(page: Page, look: Any) -> list[str]:
     }""")
     if gap[0] < 200 or gap[1] < -1:
         problems.append(f"Handy-Vorschau überdeckt die Energie-Seite: {gap}")
+    rail = panel.evaluate("""(p) => {
+      const nav = p.renderRoot.querySelector("nav");
+      return [nav.scrollLeft, nav.querySelector(".active").offsetWidth - nav.clientWidth];
+    }""")
+    if rail != [0, 0]:
+        problems.append(f"Schmales Menü der Einrichtung ist verschoben oder abgeschnitten: {rail}")
     look("einrichtung-energie-handy")
     page.goto(f"{HA}/multisite-zweites-haus")
     page.wait_for_timeout(6000)

@@ -26,6 +26,14 @@ export const styles = css`
     color: var(--app-header-text-color, var(--text-primary-color, #fff));
     border-bottom: var(--app-header-border-bottom, 1px solid var(--divider-color));
   }
+  /* Streifen hinter der Statusleiste, sonst scheint dort der gescrollte Inhalt durch */
+  header::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 100%;
+    height: var(--safe-area-inset-top, 0px);
+    background: inherit;
+  }
   header.narrow {
     padding-left: 4px;
   }
@@ -140,9 +148,10 @@ export const styles = css`
   }
   nav {
     display: grid;
+    grid-template-columns: minmax(0, 1fr); /* sonst bleiben die Knöpfe so breit wie mit Text */
     gap: 2px;
     margin-inline-end: 16px;
-    overflow: hidden;
+    overflow: clip; /* hidden ließe sich beim Fokussieren zur Seite rollen */
   }
   .nav-item {
     position: relative;
